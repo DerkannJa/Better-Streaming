@@ -18,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -100,5 +101,44 @@ class StartTest {
         assertEquals(CastSpot(96, false), CastSpot.parse("cast:96:false"))
         assertEquals(-1, CastSpot.parse("cast:-1:true")?.end)
         assertNull(CastSpot.parse("cast:x"))
+    }
+
+    @Test fun `Update installiert sich nur wenn es nicht stoert`() {
+        val open = Updates.Trigger.OPEN; val back = Updates.Trigger.BACKGROUND; val manual = Updates.Trigger.MANUAL
+        assertFalse(Updates.installNow(open, visible = true, allowed = true, asked = false))
+        assertTrue(Updates.installNow(back, visible = false, allowed = true, asked = false))
+        assertFalse(Updates.installNow(back, visible = true, allowed = true, asked = false))
+        assertFalse(Updates.installNow(back, visible = false, allowed = true, asked = true))
+        assertTrue(Updates.installNow(manual, visible = true, allowed = true, asked = true))
+        assertFalse(Updates.installNow(manual, visible = true, allowed = false, asked = false))
+    }
+
+    @Test fun `Rueckfrage bei geschlossener App geht nicht verloren`() {
+        shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        Updates.visible = false
+        Updates.confirm(app, 9, null)
+        assertEquals(UpdateUi.Step.READY, Updates.ui.value.step)
+        val note = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications.single()
+        assertEquals("Update 0.3.9 ist bereit", note.extras.getString("android.title"))
+        assertEquals(Updates.INSTALL, shadowOf(note.contentIntent).savedIntent.action)
+        Updates.failed(9, 4, "Test")
+        assertEquals("Installation fehlgeschlagen (4): Test", Updates.ui.value.text)
+    }
+
+    @Test fun `Leiste meldet Update und Knopf startet es`() {
+        var pressed = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { UpdateBar(UpdateUi(UpdateUi.Step.READY, 9)) { pressed++ } } } }
+            compose.onNodeWithText("Version 0.3.9 ist bereit").assertIsDisplayed()
+            compose.onNodeWithText("Aktualisieren").performClick()
+            compose.runOnIdle { assertEquals(1, pressed) }
+        }
+    }
+
+    @Test fun `Suche von Hand steht im Geraetemenue`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithContentDescription("Gerät wählen").performClick()
+            compose.onNodeWithText("Nach Updates suchen").assertExists()
+        }
     }
 }

@@ -1,13 +1,13 @@
 package betterstreaming.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.webkit.CookieManager
@@ -16,8 +16,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
@@ -49,6 +51,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { StreamingTheme { Main(remote) } }
+        if (!BuildConfig.DEBUG && savedInstanceState == null) {
+            Updates.news(this)?.let(remote::report)
+            installIfAsked(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        installIfAsked(intent)
+    }
+
+    /** Kommt von der Meldung „Update ist bereit“. */
+    private fun installIfAsked(intent: Intent) {
+        if (!BuildConfig.DEBUG && intent.action == Updates.INSTALL) Updates.start(this, Updates.Trigger.MANUAL)
     }
 
     override fun onStart() {
@@ -56,14 +72,13 @@ class MainActivity : ComponentActivity() {
         remote.search() // hält auch die IP des gewählten Fernsehers aktuell
         remote.resumeQuietly()
         Updates.visible = true
-        if (!BuildConfig.DEBUG) Updates.finishPending(this)
+        if (!BuildConfig.DEBUG) Updates.start(this, Updates.Trigger.OPEN)
     }
 
     override fun onStop() {
         super.onStop()
         Updates.visible = false
-        // Beim Verlassen nachsehen: Dann stört der Neustart der App niemanden.
-        if (!BuildConfig.DEBUG) Updates.checkNow(this)
+        if (!BuildConfig.DEBUG) Updates.afterLeaving(this)
     }
 
     /** Lautstärketasten regeln den Fernseher, solange er eine Lautstärke meldet. */
@@ -118,6 +133,7 @@ private fun Main(remote: TvRemote) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (!fullscreen) Column {
+                UpdateBar()
                 Player(ui, remote)
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
@@ -150,23 +166,23 @@ private fun Main(remote: TvRemote) {
     }
 }
 
-/** Android verlangt diese Freigabe einmal; danach laufen Updates ohne Zutun. */
+/** Zwei Freigaben, je einmal: Updates installieren und darüber Bescheid geben. */
 @Composable
 private fun AllowUpdates() {
     val context = LocalContext.current
     var ask by rememberSaveable { mutableStateOf(!context.packageManager.canRequestPackageInstalls()) }
+    var askNotify by rememberSaveable { mutableStateOf(!Updates.mayNotify(context)) }
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
         title = { Text("Automatische Updates") },
         text = { Text("Erlaube der App einmal, Updates zu installieren. Danach aktualisiert sie sich selbst.") },
-        confirmButton = {
-            TextButton({
-                ask = false
-                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-            }) { Text("Erlauben") }
-        },
+        confirmButton = { TextButton({ ask = false; Updates.askForPermission(context) }) { Text("Erlauben") } },
         dismissButton = { TextButton({ ask = false }) { Text("Später") } },
-    )
+    ) else if (askNotify) LaunchedEffect(Unit) {
+        askNotify = false
+        if (Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 }
 
 private const val HOME = "https://m.youtube.com/"

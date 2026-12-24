@@ -10,7 +10,7 @@ Ziele: Fire TV und Chromecast.
 - Multishare: dasselbe Video auf mehreren Geräten, einmaliger Abgleich der Stelle kurz nach dem Start. „Dieses Handy“ folgt dem Fernseher laufend (YouTube-Einbettung).
 - Filme & Serien: eine Suche über Crunchyroll, Netflix, Disney+, Twitch und MagentaTV (inoffizielle JustWatch-Schnittstelle). Öffnet am Fire TV per ADB; am Handy nur nach ausdrücklichem Tipp.
 - Noch nicht geprüft: echte Fernseher, Google-Anmeldung in der WebView, ADB am Fire TV.
-- Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sieht zweimal täglich und beim Verlassen nach und installiert, solange sie nicht offen ist.
+- Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sucht beim Öffnen, alle sechs Stunden und beim Verlassen, zeigt das Update an und installiert es, solange sie nicht offen ist. Von Hand: Cast-Symbol, „Nach Updates suchen“. Verlangt Android eine Bestätigung, kommt eine Meldung.
 
 ## Signatur
 Das Secret `SIGNING_KEY` enthält `<Passwort>:<Base64 des PKCS12-Schlüssels>`. Ohne Secret wird nichts veröffentlicht. Geht der Schlüssel verloren, muss die App einmal neu installiert werden.

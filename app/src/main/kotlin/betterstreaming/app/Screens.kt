@@ -18,12 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.PlayerState.Status
 import betterstreaming.core.YouTubeLink
 import coil3.compose.AsyncImage
@@ -104,7 +106,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 Text("Mit TV-Code koppeln", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (ui.tvs.isNotEmpty()) Icon(if (showCode) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (showCode) "Einklappen" else "Aufklappen")
             }
-            if (!showCode) return@Column
+            if (showCode) {
             Text("Nur nötig, wenn ein Gerät fehlt oder nicht startet. Den Code zeigt YouTube am Fernseher unter Einstellungen, „Mit TV-Code verknüpfen“.")
             if (candidate != null) {
                 FilterChip(forCandidate, { forCandidate = true }, { Text("Für ${candidate.title}") })
@@ -118,6 +120,42 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Button(enabled = code.length == 12, onClick = { remote.pair(code, candidate.takeIf { forCandidate }, multi); if (multi) code = "" else onClose() }) { Text("Koppeln") }
             }
+            }
+            HorizontalDivider(Modifier.padding(top = 16.dp))
+            VersionRow()
+        }
+    }
+}
+
+/** Installierte Version und Suche von Hand. */
+@Composable
+private fun VersionRow() {
+    val context = LocalContext.current
+    val update by Updates.ui.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Better Streaming ${BuildConfig.VERSION_NAME}")
+            if (update.step != UpdateUi.Step.IDLE) Text(update.text, style = MaterialTheme.typography.bodySmall)
+        }
+        TextButton({ Updates.start(context, Updates.Trigger.MANUAL) }, enabled = !update.busy) { Text(if (update.step == UpdateUi.Step.READY) "Installieren" else "Nach Updates suchen") }
+    }
+}
+
+/** Zeigt ein Update von sich aus. Beim Verlassen der App installiert es sich selbst, der Knopf macht es sofort. */
+@Composable
+fun UpdateBar() {
+    val context = LocalContext.current
+    val update by Updates.ui.collectAsStateWithLifecycle()
+    if (update.worthShowing) UpdateBar(update) { Updates.start(context, Updates.Trigger.MANUAL) }
+}
+
+@Composable
+internal fun UpdateBar(update: UpdateUi, onInstall: () -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Column {
+        if (update.step == UpdateUi.Step.LOADING) LinearProgressIndicator({ update.percent / 100f }, Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(update.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            if (!update.busy) TextButton(onInstall) { Text(if (update.step == UpdateUi.Step.FAILED) "Erneut" else "Aktualisieren") }
         }
     }
 }
