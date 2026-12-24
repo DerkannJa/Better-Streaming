@@ -104,6 +104,10 @@ class TvRemote(private val app: Context) {
     private val state = MutableStateFlow(load())
     val ui: StateFlow<RemoteUi> = state.asStateFlow()
     private val links = ConcurrentHashMap<String, TvLink>()
+    private val accounts = PhoneAccount(app)
+
+    /** Von der YouTube-Seite gemeldet, siehe [PhoneAccount]. */
+    fun accountSeen(message: String) = accounts.seen(message)
 
     init { matchLinks() }
 
@@ -129,7 +133,7 @@ class TvRemote(private val app: Context) {
             links.getOrPut(key) {
                 // Jede Verbindung braucht eine eigene Kennung, sonst hält YouTube sie für dieselbe Fernbedienung.
                 val id = UUID.nameUUIDFromBytes("${deviceId()}/$key".toByteArray()).toString()
-                TvLink(tv, id, startByAdb = { fireTv(it) { shell -> TvApps(shell).startYouTube() } }, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
+                TvLink(tv, id, startByAdb = { fireTv(it) { shell -> TvApps(shell).startYouTube() } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
         }
     }

@@ -81,7 +81,14 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 } else Modifier.selectable(on, role = Role.RadioButton) { remote.select(listOf(tv)); onClose() }
                 ListItem(
                     headlineContent = { Text(tv.title) },
-                    supportingContent = if (tv.type != tv.title) ({ Text(tv.type) }) else null,
+                    supportingContent = {
+                        val link = ui.links[tv.key]
+                        // Erst wenn dort etwas läuft, steht fest, ob YouTube das Konto angenommen hat.
+                        val account = if (tv.kind != Tv.Kind.CAST || link?.player?.videoId == null) null
+                            else if (link.signedIn) "mit deinem YouTube-Konto" else "ohne dein YouTube-Konto, Werbung möglich"
+                        val text = listOfNotNull(tv.type.takeIf { it != tv.title }, account).joinToString(", ")
+                        if (text.isNotEmpty()) Text(text)
+                    },
                     trailingContent = { IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") } },
                     leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),

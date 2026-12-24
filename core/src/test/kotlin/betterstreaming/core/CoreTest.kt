@@ -17,6 +17,9 @@ class CoreTest {
         val queries = mutableListOf<Map<String, String>>()
         var binds = 0
         val rejectWith = ArrayDeque<Int>()
+        val rejectBindWith = ArrayDeque<Int>()
+        val cookies = mutableListOf<Pair<String, String?>>()
+        var greeting = ""
         var events = ""
         private val pool = Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -25,6 +28,7 @@ class CoreTest {
                 val query = fields(x.requestURI.rawQuery.orEmpty())
                 val body = fields(x.requestBody.reader().readText())
                 var status = 200
+                cookies += x.requestURI.path.substringAfterLast('/') to x.requestHeaders.getFirst("Cookie")
                 val answer = when {
                     x.requestURI.path.endsWith("get_screen") -> """{"screen":{"screenId":"S1","name":"Wohnzimmer","loungeToken":"T"}}"""
                     x.requestURI.path.endsWith("token_batch") -> """{"screens":[{"screenId":"S1","loungeToken":"T"}]}"""
@@ -33,7 +37,11 @@ class CoreTest {
                         val code = rejectWith.removeFirstOrNull()
                         if (code != null) { status = code; "Unknown SID" } else { commands += body; queries += query; "OK" }
                     }
-                    else -> { binds++; chunk("""[[0,["c","sid$binds","",8]],[1,["S","g$binds"]]]""" + "\n") }
+                    else -> {
+                        binds++; queries += query
+                        val code = rejectBindWith.removeFirstOrNull()
+                        if (code != null) { status = code; "{}" } else chunk("""[[0,["c","sid$binds","",8]],[1,["S","g$binds"]]$greeting]""" + "\n")
+                    }
                 }.toByteArray()
                 x.sendResponseHeaders(status, answer.size.toLong())
                 x.responseBody.use { it.write(answer) }
@@ -229,5 +237,46 @@ class CoreTest {
         assertEquals(2, jumps)
         sync.tvJumped()
         assertEquals(500.0 + 1.5, sync.target(500.0, phone)!!, 0.01)
+    }
+
+    private fun account(index: String = "1", secret: String = "abc") = Account.from("SID=x; SAPISID=$secret; __Secure-3PAPISID=$secret", index, "42", "tok", "Test")
+
+    @Test fun `Konto geht nur mit der Verbindung mit und wird erkannt`() = FakeLounge().use { tv ->
+        tv.greeting = """,[2,["loungeStatus",{"devices":"[{\"id\":\"id\",\"user\":\"L\"}]"}]]"""
+        val c = LoungeClient("Test", "id", tv.url, { account() }).also { it.use(it.pair("1")) }
+        c.play(video("aaaaaaaaaaa"))
+        assertTrue(c.signedIn)
+        assertTrue(tv.queries.all { it["authuser"] == "1" && it["pageId"] == "42" })
+        assertTrue(tv.cookies.filter { it.first == "bind" }.all { "SAPISID=abc" in it.second.orEmpty() })
+        assertTrue(tv.cookies.filter { it.first != "bind" }.all { it.second == null })
+        assertFalse(c.accountChanged())
+    }
+
+    @Test fun `abgelehntes Konto verhindert das Abspielen nicht`() = FakeLounge().use { tv ->
+        tv.rejectBindWith += 401
+        val c = LoungeClient("Test", "id", tv.url, { account() }).also { it.use(it.pair("1")) }
+        c.play(video("aaaaaaaaaaa")); c.play(video("bbbbbbbbbbb"))
+        assertEquals(2, tv.binds)
+        assertEquals(null, tv.cookies.last().second)
+        assertFalse(c.signedIn); assertFalse(c.accountChanged())
+    }
+
+    @Test fun `Kontowechsel wird bemerkt, ohne Konto bleibt alles anonym`() = FakeLounge().use { tv ->
+        var now: Account? = null
+        val c = LoungeClient("Test", "id", tv.url, { now }).also { it.use(it.pair("1")) }
+        c.play(video("aaaaaaaaaaa"))
+        assertTrue(tv.cookies.all { it.second == null })
+        now = account(); assertTrue(c.accountChanged())
+        c.connect(); assertFalse(c.accountChanged())
+        now = account(index = "0"); assertTrue(c.accountChanged())
+        now = null; assertTrue(c.accountChanged())
+    }
+
+    @Test fun `Pruefwert wie in YouTubes Webversion, keine Geheimnisse im Text`() {
+        // Sollwert mit YouTubes eigener Funktion berechnet, siehe getXsrfToken.
+        assertEquals("LFlUOC1ZaTlqZmpFPSxZVDgtWWk5amZqRT0=", account(secret = "a?>b/c~1")!!.headers()["x-youtube-lounge-xsrf-token"])
+        assertEquals("Account", account().toString())
+        assertEquals(null, Account.from("PREF=x; SOCS=y", "0", "", "", "Test"))
+        assertEquals(null, Account.from(null, "0", "", "", "Test"))
     }
 }

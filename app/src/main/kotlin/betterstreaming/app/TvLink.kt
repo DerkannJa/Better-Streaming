@@ -8,7 +8,7 @@ import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 /** [positionAt]: Zeitpunkt, zu dem die Position galt; der Fernseher meldet sie nur bei Änderungen. */
-data class LinkState(val player: PlayerState = PlayerState(), val positionAt: Long = 0, val busy: Boolean = false) {
+data class LinkState(val player: PlayerState = PlayerState(), val positionAt: Long = 0, val busy: Boolean = false, val signedIn: Boolean = false) {
     fun positionNow(): Double {
         val passed = if (player.status == PlayerState.Status.PLAYING) (SystemClock.elapsedRealtime() - positionAt) / 1000.0 else 0.0
         return (player.position + passed).coerceIn(0.0, maxOf(player.duration, player.position))
@@ -20,6 +20,7 @@ class TvLink(
     @Volatile var tv: Tv,
     deviceId: String,
     private val startByAdb: (Tv) -> Boolean,
+    private val account: () -> Account?,
     private val onScreen: (String) -> Unit,
     private val onChange: (LinkState) -> Unit,
 ) {
@@ -28,12 +29,15 @@ class TvLink(
     @Volatile var state = LinkState()
         private set
 
-    private val client = LoungeClient("Better Streaming", deviceId, onState = { p ->
+    // Fire TV und Smart-TVs spielen mit ihrem eigenen Konto. Nur ein Chromecast hat keins und braucht deins.
+    private val client: LoungeClient = LoungeClient("Better Streaming", deviceId, account = { if (tv.kind == Tv.Kind.CAST) account() else null }, onState = { p -> show(p) })
+
+    private fun show(p: PlayerState) {
         change { old ->
             val same = old.player.copy(volume = p.volume) == p
-            old.copy(player = p, positionAt = if (same) old.positionAt else SystemClock.elapsedRealtime())
+            old.copy(player = p, positionAt = if (same) old.positionAt else SystemClock.elapsedRealtime(), signedIn = client.signedIn)
         }
-    })
+    }
 
     init {
         thread(isDaemon = true, name = "tv-meldungen") {
@@ -44,7 +48,7 @@ class TvLink(
                     Log.i(TAG, "Meldungen von ${tv.title} unterbrochen: $e")
                     2_000L
                 }
-                if (!client.connected) change { it.copy(player = PlayerState()) }
+                if (!client.connected) change { it.copy(player = PlayerState(), signedIn = false) }
                 if (pause > 0) Thread.sleep(pause)
             }
         }
@@ -102,7 +106,7 @@ class TvLink(
             Tv.Kind.DIAL -> dialScreen()
         }
         client.use(Screen(id, tv.name))
-        if (!client.connected) client.connect()
+        if (!client.connected || client.accountChanged()) client.connect()
     }
 
     private fun castScreen(launch: Boolean) =

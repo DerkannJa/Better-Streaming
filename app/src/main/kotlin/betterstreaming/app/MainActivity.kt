@@ -149,7 +149,7 @@ private fun Main(remote: TvRemote) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
                 var cast by remember { mutableStateOf(CastSpot()) }
-                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize(), { cast = it }) { waiting = it }
+                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize(), { cast = it }, remote::accountSeen) { waiting = it }
                 // Sitzt in YouTubes Kopfzeile neben deren Knöpfen.
                 if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
                     CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { picking = true }
@@ -216,6 +216,11 @@ internal const val WATCH_PAGE = """
     if (now !== last) { last = now; streaming.postMessage('cast:' + now); }
   };
   setInterval(look, 300);
+  // Welches der angemeldeten Konten gilt; ein Chromecast hat kein eigenes.
+  addEventListener('DOMContentLoaded', () => {
+    const of = k => String((window.ytcfg && ytcfg.get && ytcfg.get(k)) || '');
+    if (of('LOGGED_IN') === 'true') streaming.postMessage('account:' + [of('SESSION_INDEX'), of('DELEGATED_SESSION_ID'), of('ID_TOKEN')].join('|'));
+  });
   addEventListener('scroll', look, { passive: true });
   document.addEventListener('touchstart', e => {
     let inner = false;
@@ -268,9 +273,10 @@ private class Pull(context: Context) : SwipeRefreshLayout(context) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastSpot) -> Unit, onVideo: (YouTubeLink) -> Unit) {
+private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastSpot) -> Unit, onAccount: (String) -> Unit, onVideo: (YouTubeLink) -> Unit) {
     val moveCast by rememberUpdatedState(onCastSpot)
     val send by rememberUpdatedState(onVideo)
+    val seeAccount by rememberUpdatedState(onAccount)
     var canGoBack by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val pull = remember { Pull(context) }
@@ -289,6 +295,7 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastS
                     when {
                         !mainFrame || data == null -> Unit
                         data.startsWith("cast:") -> CastSpot.parse(data)?.let(moveCast)
+                        data.startsWith("account:") -> seeAccount(data)
                         data.startsWith("pull:") -> pull.allowed = data == "pull:true"
                         else -> YouTubeLink.parse(data)?.let { send(it) }
                     }

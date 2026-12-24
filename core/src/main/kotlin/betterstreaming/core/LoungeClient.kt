@@ -33,9 +33,11 @@ class LoungeClient(
     private val deviceName: String,
     private val deviceId: String,
     private val base: String = "https://www.youtube.com/api/lounge",
+    /** Mit wessen Konto der Fernseher abspielen soll; null, wenn er selbst angemeldet ist. */
+    private val account: () -> Account? = { null },
     private val onState: (PlayerState) -> Unit = {},
 ) {
-    private class Session(val token: String) {
+    private class Session(val token: String, val account: Account?) {
         @Volatile var sid = ""
         @Volatile var gsession = ""
         @Volatile var lastEvent = 0
@@ -50,6 +52,19 @@ class LoungeClient(
         private set
 
     val connected: Boolean get() = session != null
+
+    /** Ob YouTube das mitgeschickte Konto erkannt hat. */
+    @Volatile var signedIn = false
+        private set
+    /** Für dieses Konto hat YouTube die Verbindung abgelehnt; nicht bei jedem Befehl neu versuchen. */
+    private var refused: Account? = null
+
+    /** Nach An- oder Abmelden am Handy läuft die Verbindung noch mit dem alten Konto. */
+    fun accountChanged(): Boolean {
+        val current = session ?: return false
+        val now = account()
+        return if (now == null) current.account != null else !now.sameAs(current.account) && !now.sameAs(refused)
+    }
 
     /** Koppelt über den Code aus YouTube am TV: Einstellungen > Mit TV-Code verknüpfen. */
     fun pair(code: String): Screen = pairWith(code.filter(Char::isDigit))
@@ -87,20 +102,33 @@ class LoungeClient(
         val token = token(target.id)
         if (token.isEmpty()) throw LoungeException("${target.name} ist nicht mehr gekoppelt")
 
-        val fresh = Session(token)
+        val mine = account()?.takeIf { !it.sameAs(refused) }
+        val fresh = try { bind(token, mine) } catch (e: LoungeException) {
+            if (mine == null || (e.httpStatus ?: 0) !in 300..499) throw e
+            // Lieber mit Werbung abspielen als gar nicht.
+            refused = mine
+            bind(token, null)
+        }
+        session = fresh
+        onState(state)
+    }
+
+    private fun bind(token: String, account: Account?): Session {
+        val fresh = Session(token, account)
         state = PlayerState()
+        signedIn = false
         val greeting = post(
-            "$base/bc/bind?" + form(mapOf("RID" to 1, "VER" to 8, "CVER" to 1, "auth_failure_option" to "send_error")),
+            "$base/bc/bind?" + form(mapOf<String, Any>("RID" to 1, "VER" to 8, "CVER" to 1, "auth_failure_option" to "send_error") + account?.parameters.orEmpty()),
             mapOf(
                 "app" to "web", "mdx-version" to 3, "name" to deviceName, "id" to deviceId,
                 "device" to "REMOTE_CONTROL", "capabilities" to "que,dsdtr,atp,vsp",
                 "magnaKey" to "cloudPairedDevice", "ui" to "false", "theme" to "cl", "loungeIdToken" to token,
             ),
+            account,
         )
         greeting.reader().use { reader -> readChunks(reader) { handle(fresh, it) } }
         if (fresh.sid.isEmpty() || fresh.gsession.isEmpty()) throw LoungeException("Unerwartete Antwort von YouTube")
-        session = fresh
-        onState(state)
+        return fresh
     }
 
     fun play(link: YouTubeLink) = command(
@@ -144,7 +172,7 @@ class LoungeClient(
         current.rid++
         val body = mapOf("count" to 1, "ofs" to current.offset, "req0__sc" to name) +
             args.mapKeys { "req0_${it.key}" }
-        post("$base/bc/bind?" + form(parameters(current) + ("RID" to current.rid)), body)
+        post("$base/bc/bind?" + form(parameters(current) + ("RID" to current.rid)), body, current.account)
         current.offset++
     }
 
@@ -155,7 +183,7 @@ class LoungeClient(
     fun listen(): Boolean {
         val current = session ?: return false
         val query = parameters(current) + mapOf("RID" to "rpc", "CI" to 0, "TYPE" to "xmlhttp")
-        val connection = open("$base/bc/bind?" + form(query))
+        val connection = open("$base/bc/bind?" + form(query), current.account)
         listening = connection
         try {
             if (session !== current) return false
@@ -192,7 +220,7 @@ class LoungeClient(
     private fun parameters(s: Session) = mapOf(
         "name" to deviceName, "loungeIdToken" to s.token, "SID" to s.sid, "AID" to s.lastEvent,
         "gsessionid" to s.gsession, "device" to "REMOTE_CONTROL", "app" to "youtube-desktop", "VER" to 8, "v" to 2,
-    )
+    ) + s.account?.parameters.orEmpty()
 
     private fun handle(source: Session, events: JSONArray) {
         for (i in 0 until events.length()) {
@@ -203,6 +231,7 @@ class LoungeClient(
             when (content.optString(0)) {
                 "c" -> source.sid = content.getString(1)
                 "S" -> source.gsession = content.getString(1)
+                "loungeStatus" -> if (source.account != null && data != null) signedIn = recognized(data)
                 "nowPlaying" -> data?.let {
                     // Ohne Video-ID meldet der Fernseher, dass nichts mehr läuft.
                     val video = it.optString("videoId").ifEmpty { null }
@@ -215,6 +244,13 @@ class LoungeClient(
                 "loungeScreenDisconnected" -> forget(source)
             }
         }
+    }
+
+    /** YouTube nennt zu jeder Fernbedienung das Konto, falls es sie einem zuordnen konnte. */
+    private fun recognized(status: JSONObject): Boolean {
+        val devices = runCatching { JSONArray(status.optString("devices")) }.getOrNull() ?: return false
+        return (0 until devices.length()).mapNotNull { devices.optJSONObject(it) }
+            .any { it.optString("id") == deviceId && (it.optString("user").isNotEmpty() || it.optString("obfuscatedGaiaId").isNotEmpty()) }
     }
 
     private fun publish(source: Session, next: PlayerState) {
@@ -237,13 +273,17 @@ class LoungeClient(
         duration = data.optString("duration").toDoubleOrNull() ?: old.duration,
     )
 
-    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun open(url: String, account: Account? = null) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 10_000
         readTimeout = 10_000
+        if (account != null) {
+            instanceFollowRedirects = false // Die Anmeldung darf nirgendwo anders landen.
+            account.headers().forEach(::setRequestProperty)
+        }
     }
 
-    private fun post(url: String, body: Map<String, Any>): String {
-        val connection = open(url)
+    private fun post(url: String, body: Map<String, Any>, account: Account? = null): String {
+        val connection = open(url, account)
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
