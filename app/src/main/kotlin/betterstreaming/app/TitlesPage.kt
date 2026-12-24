@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -23,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 /** Eine Suche über alle Dienste. Antippen öffnet den Titel am gewählten Fernseher. */
 @Composable
-fun TitlesPage(remote: TvRemote, modifier: Modifier = Modifier) {
+fun TitlesPage(remote: TvRemote, modifier: Modifier = Modifier, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var titles by remember { mutableStateOf(emptyList<Title>()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -44,10 +45,12 @@ fun TitlesPage(remote: TvRemote, modifier: Modifier = Modifier) {
     }
     LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Film oder Serie") },
+            Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
+                text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
+                castButton()
+            }
         }
         status?.let { item { Text(it) } }
         if (text.isBlank()) item {

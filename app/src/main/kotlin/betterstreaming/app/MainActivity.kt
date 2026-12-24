@@ -1,8 +1,10 @@
 package betterstreaming.app
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -23,13 +25,16 @@ import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import betterstreaming.core.YouTubeLink
@@ -91,7 +96,6 @@ private fun Main(remote: TvRemote) {
     val browser = LocalUriHandler.current
     var page by rememberSaveable { mutableStateOf(Page.YOUTUBE) }
     var picking by remember { mutableStateOf(false) }
-    var multi by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
     LaunchedEffect(Unit) {
         remote.ui.map { it.notice }.distinctUntilChanged().filterNotNull().collect { note ->
@@ -105,7 +109,7 @@ private fun Main(remote: TvRemote) {
         val link = waiting ?: return@LaunchedEffect
         if (picking) return@LaunchedEffect
         val now = remote.ui.value
-        if (now.selected.isEmpty()) { multi = false; picking = true }
+        if (now.selected.isEmpty()) picking = true
         else if (!now.askFirst(link)) { remote.play(link); waiting = null }
     }
     val phonePlays = ui.withPhone && ui.player.videoId != null
@@ -114,10 +118,10 @@ private fun Main(remote: TvRemote) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (!fullscreen) Column {
-                Player(ui, remote) { multi = it; picking = true }
-                NavigationBar {
+                Player(ui, remote)
+                ShortNavigationBar {
                     Page.entries.forEach { p ->
-                        NavigationBarItem(page == p, { page = p }, { Icon(p.icon, null) }, label = { Text(p.label) })
+                        ShortNavigationBarItem(page == p, { page = p }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
                     }
                 }
             }
@@ -128,13 +132,18 @@ private fun Main(remote: TvRemote) {
             if (phonePlays) PhonePlayer(ui.shown, remote::report, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9))
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
-                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize()) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, Modifier.fillMaxSize())
+                var cast by remember { mutableStateOf(CastSpot()) }
+                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize(), { cast = it }) { waiting = it }
+                // Sitzt in YouTubes Kopfzeile neben deren Knöpfen.
+                if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
+                    CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { picking = true }
+                }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, Modifier.fillMaxSize()) { CastButton(ui) { picking = true } }
             }
         }
     }
     if (!BuildConfig.DEBUG) AllowUpdates()
-    if (picking) TvPicker(ui, remote, multi) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
+    if (picking) TvPicker(ui, remote) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
@@ -162,6 +171,46 @@ private fun AllowUpdates() {
 
 private const val HOME = "https://m.youtube.com/"
 
+/**
+ * Meldet, wo in YouTubes Kopfzeile Platz für das Cast-Symbol ist: „cast:Abstand von rechts:dunkel“, -1 für keinen.
+ * Außerdem, ob Runterziehen gerade ein eigenes Menü der Seite scrollt.
+ */
+internal const val WATCH_PAGE = """
+(() => {
+  if (window.top !== window) return;
+  let last = null;
+  const place = () => {
+    const bar = document.getElementById('header-bar');
+    if (!bar) return '48:true';
+    // Sprachsuche geht hier mangels Mikrofonfreigabe nicht; ihr Platz wird frei.
+    const voice = bar.querySelector('.non-search-mode .mobile-topbar-header-voice-search-button');
+    if (voice) voice.style.visibility = 'hidden';
+    const button = bar.querySelector('.topbar-button-search-button') || bar.querySelector('button:last-of-type');
+    const ink = button ? getComputedStyle(button).color.match(/\d+/g).map(Number) : [255];
+    const dark = ink[0] > 127;
+    let end = -1;
+    if (bar.getBoundingClientRect().top > -1) for (const e of [48, 96]) {
+      const at = document.elementFromPoint(innerWidth - e - 24, 24);
+      if (at && (at.id === 'app' || bar.contains(at)) && !at.closest('a[href], button, input, form')) { end = e; break; }
+    }
+    return end + ':' + dark;
+  };
+  const look = () => {
+    const now = place();
+    if (now !== last) { last = now; streaming.postMessage('cast:' + now); }
+  };
+  setInterval(look, 300);
+  addEventListener('scroll', look, { passive: true });
+  document.addEventListener('touchstart', e => {
+    let inner = false;
+    for (let n = e.target; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { inner = true; break; }
+    }
+    streaming.postMessage('pull:' + !inner);
+  }, { capture: true, passive: true });
+})();
+"""
+
 /** Fängt Klicks auf Videos ab, bevor YouTube seinen eigenen Player öffnet, und hält jedes Video auf dem Handy an. */
 private const val CATCH_VIDEOS = """
 (() => {
@@ -179,12 +228,36 @@ private const val CATCH_VIDEOS = """
 })();
 """
 
+/** Platz des Cast-Symbols in YouTubes Kopfzeile: Abstand vom rechten Rand in dp, negativ = ausgeblendet. */
+internal data class CastSpot(val end: Int = 48, val dark: Boolean = true) {
+    companion object {
+        fun parse(message: String): CastSpot? {
+            val (end, dark) = message.removePrefix("cast:").split(':').takeIf { it.size == 2 } ?: return null
+            return CastSpot(end.toIntOrNull() ?: return null, dark == "true")
+        }
+    }
+}
+
+/** Runterziehen am Seitenanfang lädt neu. */
+private class Pull(context: Context) : SwipeRefreshLayout(context) {
+    var allowed = true
+
+    init {
+        setColorSchemeColors(0xFFFFD166.toInt())
+        setProgressBackgroundColorSchemeColor(0xFF262C34.toInt())
+    }
+
+    override fun canChildScrollUp() = !allowed || super.canChildScrollUp()
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubePage(visible: Boolean, modifier: Modifier, onVideo: (YouTubeLink) -> Unit) {
+private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastSpot) -> Unit, onVideo: (YouTubeLink) -> Unit) {
+    val moveCast by rememberUpdatedState(onCastSpot)
     val send by rememberUpdatedState(onVideo)
     var canGoBack by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val pull = remember { Pull(context) }
     val web = remember {
         WebView(context).apply {
             settings.javaScriptEnabled = true
@@ -196,9 +269,16 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onVideo: (YouTubeL
                 WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             ) {
                 WebViewCompat.addWebMessageListener(this, "streaming", origins) { _, message, _, mainFrame, _ ->
-                    if (mainFrame) message.data?.let(YouTubeLink::parse)?.let { send(it) }
+                    val data = message.data
+                    when {
+                        !mainFrame || data == null -> Unit
+                        data.startsWith("cast:") -> CastSpot.parse(data)?.let(moveCast)
+                        data.startsWith("pull:") -> pull.allowed = data == "pull:true"
+                        else -> YouTubeLink.parse(data)?.let { send(it) }
+                    }
                 }
                 WebViewCompat.addDocumentStartJavaScript(this, CATCH_VIDEOS, origins)
+                WebViewCompat.addDocumentStartJavaScript(this, WATCH_PAGE, origins)
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -209,6 +289,14 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onVideo: (YouTubeL
                     return true
                 }
 
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    pull.allowed = true
+                    moveCast(CastSpot()) // bis die neue Seite selbst etwas meldet
+                }
+
+                override fun onPageCommitVisible(view: WebView, url: String) { pull.isRefreshing = false }
+                override fun onPageFinished(view: WebView, url: String) { pull.isRefreshing = false }
+
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     canGoBack = view.canGoBack()
                     // Falls YouTube selbst zu einem Video springt (z. B. Suchvorschlag): zurück und an den Fernseher.
@@ -218,9 +306,12 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onVideo: (YouTubeL
                 }
             }
             loadUrl(HOME)
+        }.also { web ->
+            pull.addView(web)
+            pull.setOnRefreshListener { web.reload() }
         }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
     BackHandler(visible && canGoBack) { web.goBack() }
-    AndroidView({ web }, modifier, update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
+    AndroidView({ pull }, modifier, update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
 }

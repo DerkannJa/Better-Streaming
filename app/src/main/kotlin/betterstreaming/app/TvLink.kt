@@ -153,6 +153,6 @@ class TvLink(
 
     private companion object {
         const val TAG = "BetterStreaming"
-        const val CODE_HINT = "Bitte einmal unter „Wechseln“ den TV-Code für dieses Gerät eingeben."
+        const val CODE_HINT = "Bitte einmal über das Cast-Symbol oben rechts den TV-Code für dieses Gerät eingeben."
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,7 +28,7 @@ class StartTest {
 
     @Test fun `Hauptbildschirm startet und bietet Fernsehersuche`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Fernseher wählen").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Gerät wählen").assertIsDisplayed()
         }
     }
 
@@ -34,7 +36,8 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Filme & Serien").performClick()
             compose.onNodeWithText("Crunchyroll").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Multishare", substring = true).performClick()
+            compose.onNodeWithContentDescription("Gerät wählen").performClick()
+            compose.onNodeWithText("Multishare").performClick()
             compose.onNodeWithText("Dieses Handy").assertExists()
             compose.onNodeWithText("Erst einen Fernseher ankreuzen").assertExists()
             compose.onNodeWithText("Fertig, 0 Geräte").assertExists()
@@ -79,5 +82,23 @@ class StartTest {
         // Nach einem Neustart spielt das Handy nie ungefragt mit.
         remote.select(listOf(tv)); remote.usePhone(true)
         assertFalse(TvRemote(app).ui.value.withPhone)
+    }
+
+    @Test fun `Leiste klappt auf und zu`() {
+        val tv = Tv("Wohnzimmer", Tv.Kind.DIAL, type = "Fire TV")
+        val ui = RemoteUi(tvs = listOf(tv), selected = listOf(tv), withPhone = true, links = mapOf(tv.key to LinkState(PlayerState("aaaaaaaaaaa", PlayerState.Status.PAUSED, 83.0, 600.0))))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { Player(ui, TvRemote(app)) } } }
+            compose.onNodeWithText("Wohnzimmer + Handy").assertIsDisplayed()
+            compose.onNodeWithContentDescription("10 Sekunden vor").assertDoesNotExist()
+            compose.onNodeWithText("Wohnzimmer + Handy").performClick()
+            compose.onNodeWithContentDescription("10 Sekunden vor").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `Platz des Cast-Symbols aus der Seite`() {
+        assertEquals(CastSpot(96, false), CastSpot.parse("cast:96:false"))
+        assertEquals(-1, CastSpot.parse("cast:-1:true")?.end)
+        assertNull(CastSpot.parse("cast:x"))
     }
 }

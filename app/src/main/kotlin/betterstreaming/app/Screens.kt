@@ -1,5 +1,8 @@
 package betterstreaming.app
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -10,15 +13,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import betterstreaming.core.PlayerState.Status
 import betterstreaming.core.YouTubeLink
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 private val colors = darkColorScheme(
@@ -33,9 +41,10 @@ fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme 
 /** Normal: antippen wählt genau ein Gerät. Mit Multishare: mehrere ankreuzen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClose: () -> Unit) {
+fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
-    var multi by remember { mutableStateOf(startMulti || ui.selected.size > 1 || ui.withPhone) }
+    var codeOpen by remember { mutableStateOf(false) }
+    var multi by remember { mutableStateOf(ui.selected.size > 1 || ui.withPhone) }
     var renaming by remember { mutableStateOf<Tv?>(null) }
     // Ein Code gehört meist zum gewählten Gerät, das sich nicht von selbst koppeln ließ.
     val candidate = ui.selected.singleOrNull()?.takeIf { it.kind == Tv.Kind.DIAL }
@@ -44,7 +53,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
     renaming?.let { RenameDialog(it, { name -> remote.rename(it, name); renaming = null }) { renaming = null } }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
-            Text("Fernseher", style = MaterialTheme.typography.titleLarge)
+            Text("Abspielen auf", style = MaterialTheme.typography.titleLarge)
             Row(
                 Modifier.fillMaxWidth().toggleable(multi, role = Role.Switch) { on ->
                     multi = on
@@ -88,8 +97,14 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
                 val count = ui.selected.size + if (ui.withPhone) 1 else 0
                 Text(if (count == 1) "Fertig, 1 Gerät" else "Fertig, $count Geräte")
             }
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("Mit TV-Code koppeln", style = MaterialTheme.typography.titleMedium)
+            HorizontalDivider(Modifier.padding(top = 16.dp))
+            // Einmalig nötig, deshalb eingeklappt, solange Geräte da sind.
+            val showCode = codeOpen || ui.tvs.isEmpty()
+            Row(Modifier.fillMaxWidth().clickable { codeOpen = !codeOpen }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Mit TV-Code koppeln", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (ui.tvs.isNotEmpty()) Icon(if (showCode) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (showCode) "Einklappen" else "Aufklappen")
+            }
+            if (!showCode) return@Column
             Text("Nur nötig, wenn ein Gerät fehlt oder nicht startet. Den Code zeigt YouTube am Fernseher unter Einstellungen, „Mit TV-Code verknüpfen“.")
             if (candidate != null) {
                 FilterChip(forCandidate, { forCandidate = true }, { Text("Für ${candidate.title}") })
@@ -133,49 +148,73 @@ fun PlayChoice(tvName: String, onPick: (PlayMode) -> Unit, onClose: () -> Unit) 
     }
 }
 
+/** Öffnet die Geräteauswahl. Farbig, sobald ein Gerät gewählt ist. */
 @Composable
-fun Player(ui: RemoteUi, remote: TvRemote, onPickTv: (multi: Boolean) -> Unit) {
+fun CastButton(ui: RemoteUi, modifier: Modifier = Modifier, dark: Boolean = true, onClick: () -> Unit) {
+    val chosen = ui.selected.isNotEmpty()
+    IconButton(onClick, modifier.size(48.dp)) {
+        if (ui.busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp, color = if (dark) MaterialTheme.colorScheme.primary else Color.Black)
+        Icon(
+            if (chosen) Icons.Default.CastConnected else Icons.Default.Cast,
+            if (chosen) "Gerät wechseln, gewählt: ${ui.names}" else "Gerät wählen",
+            tint = if (!dark) Color.Black else if (chosen) MaterialTheme.colorScheme.primary else Color.White,
+        )
+    }
+}
+
+/** Schmale Leiste, nur solange etwas läuft. Antippen klappt Spulen und Springen auf. */
+@Composable
+fun Player(ui: RemoteUi, remote: TvRemote) {
     val p = ui.player
+    val video = p.videoId ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val position by produceState(ui.shown.positionNow(), p, ui.shown.positionAt) {
         while (true) { value = ui.shown.positionNow(); delay(500) }
     }
+    BackHandler(open) { open = false }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) { TextButton({ onPickTv(false) }, Modifier.weight(1f)) {
-                Icon(Icons.Default.Tv, null)
-                Spacer(Modifier.width(8.dp))
-                Text(ui.names.ifEmpty { "Fernseher wählen" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (ui.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Wechseln")
-            }
-                IconButton({ onPickTv(true) }) {
-                    Icon(Icons.Default.Devices, "Multishare: auf mehreren Geräten zeigen", tint = if (ui.selected.size > 1 || ui.withPhone) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+        Column(Modifier.fillMaxWidth().animateContentSize()) {
+            if (!open && p.duration > 0) LinearProgressIndicator(
+                progress = { (position / p.duration).toFloat().coerceIn(0f, 1f) },
+                Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {},
+            )
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = if (open) "Steuerung einklappen" else "Steuerung aufklappen") { open = !open },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage("https://i.ytimg.com/vi/$video/mqdefault.jpg", null, Modifier.fillMaxHeight().aspectRatio(16f / 9), contentScale = ContentScale.Crop)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(ui.names, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        if (p.duration > 0) Text("${clock(position)} / ${clock(p.duration)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (open) Icons.Default.ExpandMore else Icons.Default.ExpandLess, null, Modifier.padding(end = if (open) 16.dp else 0.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (!open) PlayPause(p.status == Status.PAUSED, remote)
             }
-            if (p.videoId == null) return@Column
-            if (p.duration > 0) {
-                Slider(
-                    value = drag ?: position.toFloat().coerceIn(0f, p.duration.toFloat()),
-                    onValueChange = { drag = it },
-                    onValueChangeFinished = { drag?.let { remote.seekTo(it.toDouble()) }; drag = null },
-                    valueRange = 0f..p.duration.toFloat(),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(clock(drag?.toDouble() ?: position), style = MaterialTheme.typography.labelMedium)
-                    Text(clock(p.duration), style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            if (!open) return@Column
+            if (p.duration > 0) Slider(
+                value = drag ?: position.toFloat().coerceIn(0f, p.duration.toFloat()),
+                onValueChange = { drag = it },
+                onValueChangeFinished = { drag?.let { remote.seekTo(it.toDouble()) }; drag = null },
+                valueRange = 0f..p.duration.toFloat(),
+                modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "Stelle im Video" },
+            )
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                 IconButton(remote::previous) { Icon(Icons.Default.SkipPrevious, "Vorheriges Video") }
                 IconButton({ remote.jump(-10.0) }) { Icon(Icons.Default.Replay10, "10 Sekunden zurück") }
-                FilledIconButton(remote::toggle, Modifier.size(56.dp)) {
-                    if (p.status == Status.PAUSED) Icon(Icons.Default.PlayArrow, "Weiter") else Icon(Icons.Default.Pause, "Pause")
-                }
+                PlayPause(p.status == Status.PAUSED, remote)
                 IconButton({ remote.jump(10.0) }) { Icon(Icons.Default.Forward10, "10 Sekunden vor") }
                 IconButton(remote::next) { Icon(Icons.Default.SkipNext, "Nächstes Video") }
             }
         }
     }
+}
+
+@Composable
+private fun PlayPause(paused: Boolean, remote: TvRemote) = IconButton(remote::toggle, Modifier.size(56.dp)) {
+    Icon(if (paused) Icons.Default.PlayArrow else Icons.Default.Pause, if (paused) "Weiter" else "Pause", Modifier.size(32.dp))
 }
 
 fun clock(seconds: Double): String {
