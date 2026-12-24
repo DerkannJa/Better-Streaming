@@ -52,10 +52,24 @@ class LoungeClient(
     val connected: Boolean get() = session != null
 
     /** Koppelt über den Code aus YouTube am TV: Einstellungen > Mit TV-Code verknüpfen. */
-    fun pair(code: String): Screen {
-        val body = post("$base/pairing/get_screen", mapOf("pairing_code" to code.filter(Char::isDigit)))
+    fun pair(code: String): Screen = pairWith(code.filter(Char::isDigit))
+
+    /** Wie [pair], aber mit dem selbst erzeugten Code aus [DialFinder.launch]. */
+    fun pairWith(code: String): Screen {
+        val body = post("$base/pairing/get_screen", mapOf("pairing_code" to code))
         val found = JSONObject(body).getJSONObject("screen")
         return Screen(found.getString("screenId"), found.optString("name", "Fernseher"))
+    }
+
+    /** Ob die YouTube-App dieses Bildschirms gerade läuft. */
+    fun isOnline(screenId: String): Boolean {
+        val answer = post("$base/pairing/get_screen_availability", mapOf("lounge_token" to token(screenId)))
+        return JSONObject(answer).optJSONArray("screens")?.optJSONObject(0)?.optString("status") == "online"
+    }
+
+    private fun token(screenId: String): String {
+        val answer = JSONObject(post("$base/pairing/get_lounge_token_batch", mapOf("screen_ids" to screenId)))
+        return answer.optJSONArray("screens")?.optJSONObject(0)?.optString("loungeToken").orEmpty()
     }
 
     @Synchronized
@@ -70,8 +84,7 @@ class LoungeClient(
     fun connect() {
         val target = screen ?: throw LoungeException("Kein Fernseher ausgewählt")
         drop()
-        val answer = JSONObject(post("$base/pairing/get_lounge_token_batch", mapOf("screen_ids" to target.id)))
-        val token = answer.optJSONArray("screens")?.optJSONObject(0)?.optString("loungeToken").orEmpty()
+        val token = token(target.id)
         if (token.isEmpty()) throw LoungeException("${target.name} ist nicht mehr gekoppelt")
 
         val fresh = Session(token)

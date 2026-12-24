@@ -3,6 +3,7 @@ package betterstreaming.app
 import android.os.SystemClock
 import android.util.Log
 import betterstreaming.core.*
+import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -15,7 +16,13 @@ data class LinkState(val player: PlayerState = PlayerState(), val positionAt: Lo
 }
 
 /** Verbindung zu genau einem Fernseher, mit eigener Warteschleife: Ein langsames Gerät bremst die anderen nicht. */
-class TvLink(@Volatile var tv: Tv, deviceId: String, private val onChange: (LinkState) -> Unit) {
+class TvLink(
+    @Volatile var tv: Tv,
+    deviceId: String,
+    private val startByAdb: (Tv) -> Boolean,
+    private val onScreen: (String) -> Unit,
+    private val onChange: (LinkState) -> Unit,
+) {
     private val work = Executors.newSingleThreadExecutor()
     @Volatile private var closed = false
     @Volatile var state = LinkState()
@@ -34,7 +41,7 @@ class TvLink(@Volatile var tv: Tv, deviceId: String, private val onChange: (Link
                 val pause = try {
                     if (client.connected && client.listen()) 0L else 500L
                 } catch (e: Exception) {
-                    Log.i(TAG, "Meldungen von ${tv.name} unterbrochen: $e")
+                    Log.i(TAG, "Meldungen von ${tv.title} unterbrochen: $e")
                     2_000L
                 }
                 if (!client.connected) change { it.copy(player = PlayerState()) }
@@ -71,7 +78,7 @@ class TvLink(@Volatile var tv: Tv, deviceId: String, private val onChange: (Link
     /** Verbindet nur, falls am Fernseher schon YouTube läuft. Startet dort nichts. */
     fun resumeQuietly(done: () -> Unit) = run({ e -> e?.let { Log.i(TAG, "Kein stiller Verbindungsaufbau: $it") }; done() }) {
         val id = when (tv.kind) {
-            Tv.Kind.DIAL -> DialFinder.screenId(DialFinder.Device(tv.name, tv.address))
+            Tv.Kind.DIAL -> runningScreen(DialFinder.Device(tv.name, tv.address))
             Tv.Kind.CODE -> tv.screenId
             Tv.Kind.CAST -> castScreen(launch = false)
         } ?: return@run
@@ -91,7 +98,7 @@ class TvLink(@Volatile var tv: Tv, deviceId: String, private val onChange: (Link
     private fun prepare() {
         val id = when (tv.kind) {
             Tv.Kind.CODE -> tv.screenId
-            Tv.Kind.CAST -> castScreen(launch = true) ?: error("YouTube startet auf ${tv.name} nicht")
+            Tv.Kind.CAST -> castScreen(launch = true) ?: error("YouTube startet auf ${tv.title} nicht")
             Tv.Kind.DIAL -> dialScreen()
         }
         client.use(Screen(id, tv.name))
@@ -101,30 +108,51 @@ class TvLink(@Volatile var tv: Tv, deviceId: String, private val onChange: (Link
     private fun castScreen(launch: Boolean) =
         CastLauncher.screenId(tv.address.substringBeforeLast(':'), tv.address.substringAfterLast(':').toInt(), launch)
 
+    /** Reihenfolge: laufende App nutzen, sonst per DIAL starten, sonst per ADB. */
     private fun dialScreen(): String {
         val device = DialFinder.Device(tv.name, tv.address)
-        DialFinder.screenId(device)?.let { return it }
-        check(DialFinder.launch(device)) { "YouTube startet auf ${tv.name} nicht" }
-        repeat(20) {
-            Thread.sleep(1_000)
-            DialFinder.screenId(device)?.let { id ->
-                client.close()
-                Thread.sleep(2_000) // Die TV-App meldet sich kurz nach dem Start erst bei YouTube an.
-                return id
+        runningScreen(device)?.let { return it }
+
+        val code = UUID.randomUUID().toString()
+        val status = DialFinder.launch(device, code)
+        if (status in 200..201) {
+            client.close()
+            repeat(20) {
+                Thread.sleep(1_000)
+                val id = DialFinder.screenId(device) ?: try { client.pairWith(code).id } catch (e: LoungeException) { null }
+                if (id != null) {
+                    Thread.sleep(1_500) // Die TV-App nimmt Befehle erst kurz nach der Anmeldung an.
+                    return id.also(onScreen)
+                }
             }
+            error("YouTube läuft auf ${tv.title}, lässt sich aber nicht koppeln. $CODE_HINT")
         }
-        error("${tv.name} nennt keine Kennung. Bitte einmal per TV-Code koppeln.")
+
+        Log.w(TAG, "${tv.title} lehnt den Start per DIAL ab: $status")
+        val started = runCatching { startByAdb(tv) }.onFailure { Log.i(TAG, "Start per ADB: $it") }.getOrDefault(false)
+        if (tv.screenId.isEmpty()) error("${tv.title} lehnt den Start von YouTube ab (Code $status). $CODE_HINT")
+        repeat(if (started) 15 else 1) {
+            if (client.isOnline(tv.screenId)) return tv.screenId
+            Thread.sleep(1_000)
+        }
+        error("Bitte YouTube auf ${tv.title} öffnen. Automatisch starten geht dort nur mit eingeschaltetem ADB-Debugging (Code $status).")
     }
 
+    private fun runningScreen(device: DialFinder.Device): String? =
+        DialFinder.screenId(device) ?: tv.screenId.takeIf { it.isNotEmpty() && client.isOnline(it) }
+
     private fun run(done: (Exception?) -> Unit, block: () -> Unit) {
-        if (closed) return done(IllegalStateException("${tv.name} ist abgewählt"))
+        if (closed) return done(IllegalStateException("${tv.title} ist abgewählt"))
         work.execute {
             change { it.copy(busy = true) }
-            val problem = try { block(); null } catch (e: Exception) { Log.w(TAG, "Befehl an ${tv.name}", e); e }
+            val problem = try { block(); null } catch (e: Exception) { Log.w(TAG, "Befehl an ${tv.title}", e); e }
             change { it.copy(busy = false) }
             done(problem)
         }
     }
 
-    private companion object { const val TAG = "BetterStreaming" }
+    private companion object {
+        const val TAG = "BetterStreaming"
+        const val CODE_HINT = "Bitte einmal unter „Wechseln“ den TV-Code für dieses Gerät eingeben."
+    }
 }

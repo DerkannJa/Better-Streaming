@@ -58,4 +58,10 @@ class StartTest {
         assertTrue(group.askFirst(link))
         assertEquals("1:02:03", clock(3723.0))
     }
+
+    @Test fun `Geraete sind unterscheidbar benannt`() {
+        assertEquals("LG-Fernseher", Tv("TV", Tv.Kind.DIAL, type = "LG-Fernseher").title)
+        assertEquals("Stick", Tv("Stick", Tv.Kind.DIAL, type = "Fire TV").title)
+        assertEquals("Wohnzimmer", Tv("TV", Tv.Kind.DIAL, type = "LG-Fernseher", alias = "Wohnzimmer").title)
+    }
 }

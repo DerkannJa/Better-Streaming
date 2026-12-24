@@ -10,7 +10,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** Findet Fire TV und Smart-TVs im WLAN über DIAL. */
 object DialFinder {
-    data class Device(val name: String, val youtubeUrl: String)
+    data class Device(val name: String, val youtubeUrl: String, val type: String = "Smart-TV", val id: String = "")
 
     fun locations(waitMs: Int = 3_000): Set<String> {
         val search = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n" +
@@ -40,8 +40,11 @@ object DialFinder {
         try {
             if (connection.responseCode != 200) return null
             val apps = connection.getHeaderField("Application-URL") ?: return null
-            val name = connection.inputStream.use { text(it.readBytes(), "friendlyName") } ?: "Fernseher"
-            return Device(name, apps.trimEnd('/') + "/YouTube")
+            val xml = connection.inputStream.use { it.readBytes() }
+            return Device(
+                text(xml, "friendlyName") ?: "Fernseher", apps.trimEnd('/') + "/YouTube",
+                typeOf(text(xml, "manufacturer").orEmpty()), text(xml, "UDN").orEmpty(),
+            )
         } finally { connection.disconnect() }
     }
 
@@ -56,14 +59,27 @@ object DialFinder {
         } finally { connection.disconnect() }
     }
 
-    fun launch(device: Device): Boolean {
+    internal fun typeOf(manufacturer: String): String {
+        val maker = manufacturer.trim().substringBefore(' ').trimEnd(',')
+        return when {
+            maker.equals("Amazon", true) || maker.startsWith("Amazon", true) -> "Fire TV"
+            maker.isEmpty() -> "Smart-TV"
+            else -> "$maker-Fernseher"
+        }
+    }
+
+    /**
+     * Startet YouTube und liefert den HTTP-Status. Mit [pairingCode] meldet sich die TV-App bei YouTube an;
+     * so klappt die Kopplung auch bei Geräten, die über DIAL keine Kennung nennen.
+     */
+    fun launch(device: Device, pairingCode: String): Int {
         val connection = open(device.youtubeUrl)
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
-            connection.outputStream.use { }
-            return connection.responseCode in 200..201
+            connection.outputStream.use { it.write("pairingCode=$pairingCode&theme=cl".toByteArray()) }
+            return connection.responseCode
         } finally { connection.disconnect() }
     }
 

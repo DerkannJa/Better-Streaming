@@ -190,4 +190,30 @@ class CoreTest {
         assertEquals(mapOf("b" to 100.0), GroupSync.corrections("a", mapOf("a" to 100.0, "b" to 96.0, "c" to 100.9, "d" to null)))
         assertEquals(emptyMap(), GroupSync.corrections("a", mapOf("a" to null, "b" to 96.0)))
     }
+
+    @Test fun `Start am Fernseher schickt Kopplungscode und meldet den Status`() {
+        for (status in listOf(201, 404)) {
+            var body = ""
+            val tv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            tv.createContext("/apps/YouTube") { x -> body = x.requestBody.reader().readText(); x.sendResponseHeaders(status, -1); x.close() }
+            tv.start()
+            try {
+                assertEquals(status, DialFinder.launch(DialFinder.Device("x", "http://127.0.0.1:${tv.address.port}/apps/YouTube"), "abc-1"))
+                assertEquals("pairingCode=abc-1&theme=cl", body)
+            } finally { tv.stop(0) }
+        }
+    }
+
+    @Test fun `Geraeteart aus dem Hersteller`() {
+        assertEquals("Fire TV", DialFinder.typeOf("Amazon"))
+        assertEquals("LG-Fernseher", DialFinder.typeOf("LG Electronics"))
+        assertEquals("Smart-TV", DialFinder.typeOf(""))
+    }
+
+    @Test fun `YouTube per ADB nur mit aktiver App`() {
+        fun tv(vararg apps: String) = TvApps { c -> if (c.startsWith("pm")) apps.joinToString("\n") { "package:$it" } else if ("com.amazon.firetv.youtube" in c || "smarttube" in c) "Events injected: 1" else "" }
+        assertTrue(tv("com.x", "com.amazon.firetv.youtube").startYouTube())
+        assertTrue(tv("org.smarttube.stable").startYouTube())
+        assertFalse(tv("com.x").startYouTube())
+    }
 }

@@ -71,8 +71,22 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
 class TvApps(private val shell: (String) -> String) {
     enum class Result { TITLE, APP_ONLY, NOT_INSTALLED }
 
+    private fun installed(options: String = "") =
+        shell("pm list packages$options").lines().map { it.trim().removePrefix("package:") }.filter(PACKAGE::matches)
+
+    /** Startet die YouTube-App des Fernsehers, notfalls SmartTube. False, wenn keine aktive App da ist. */
+    fun startYouTube(): Boolean {
+        val active = installed(" -e")
+        val app = YOUTUBE.firstNotNullOfOrNull { part -> active.firstOrNull { part in it } } ?: return false
+        return start(app)
+    }
+
+    private fun start(app: String) = listOf("LEANBACK_LAUNCHER", "LAUNCHER").any {
+        "Events injected: 1" in shell("monkey -p $app -c android.intent.category.$it 1")
+    }
+
     fun open(service: Service, url: String?): Result {
-        val installed = shell("pm list packages").lines().map { it.trim().removePrefix("package:") }.filter(PACKAGE::matches)
+        val installed = installed()
         val app = service.packages.firstNotNullOfOrNull { part -> installed.firstOrNull { part in it } } ?: return Result.NOT_INSTALLED
         // Die Adresse kommt aus dem Netz und landet in einer Shell: nur unverfängliche Zeichen zulassen.
         if (url != null && ADDRESS.matches(url)) {
@@ -80,13 +94,12 @@ class TvApps(private val shell: (String) -> String) {
             val answer = shell("am start -a android.intent.action.VIEW -d '$url'$extra -p $app")
             if ("Error" !in answer && "Exception" !in answer) return Result.TITLE
         }
-        for (category in listOf("LEANBACK_LAUNCHER", "LAUNCHER")) {
-            if ("Events injected: 1" in shell("monkey -p $app -c android.intent.category.$category 1")) return Result.APP_ONLY
-        }
+        if (start(app)) return Result.APP_ONLY
         throw LoungeException("${service.label} lässt sich am Fernseher nicht starten")
     }
 
     private companion object {
+        val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
         val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
         val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")
     }

@@ -36,7 +36,12 @@ fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme 
 fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var multi by remember { mutableStateOf(startMulti || ui.selected.size > 1) }
+    var renaming by remember { mutableStateOf<Tv?>(null) }
+    // Ein Code gehört meist zum gewählten Gerät, das sich nicht von selbst koppeln ließ.
+    val candidate = ui.selected.singleOrNull()?.takeIf { it.kind == Tv.Kind.DIAL }
+    var forCandidate by remember(candidate?.key) { mutableStateOf(candidate != null) }
     LaunchedEffect(Unit) { remote.search() }
+    renaming?.let { RenameDialog(it, { name -> remote.rename(it, name); renaming = null }) { renaming = null } }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
             Text("Fernseher", style = MaterialTheme.typography.titleLarge)
@@ -60,8 +65,9 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
                     remote.select(if (it) ui.selected + tv else ui.selected.filter { s -> s.key != tv.key })
                 } else Modifier.selectable(on, role = Role.RadioButton) { remote.select(listOf(tv)); onClose() }
                 ListItem(
-                    headlineContent = { Text(tv.name) },
-                    supportingContent = { Text(tv.kind.label) },
+                    headlineContent = { Text(tv.title) },
+                    supportingContent = if (tv.type != tv.title) ({ Text(tv.type) }) else null,
+                    trailingContent = { IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") } },
                     leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = row,
@@ -72,17 +78,34 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
                 Text(if (ui.selected.size == 1) "Fertig, 1 Gerät" else "Fertig, ${ui.selected.size} Geräte")
             }
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("Fehlt dein Gerät? In YouTube am Fernseher: Einstellungen, „Mit TV-Code verknüpfen“.")
+            Text("Mit TV-Code koppeln", style = MaterialTheme.typography.titleMedium)
+            Text("Nur nötig, wenn ein Gerät fehlt oder nicht startet. Den Code zeigt YouTube am Fernseher unter Einstellungen, „Mit TV-Code verknüpfen“.")
+            if (candidate != null) {
+                FilterChip(forCandidate, { forCandidate = true }, { Text("Für ${candidate.title}") })
+                FilterChip(!forCandidate, { forCandidate = false }, { Text("Für ein anderes Gerät") })
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
                 OutlinedTextField(
                     code, { code = it.filter(Char::isDigit).take(12) }, label = { Text("TV-Code") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
-                Button(enabled = code.length == 12, onClick = { remote.pair(code, multi); if (multi) code = "" else onClose() }) { Text("Koppeln") }
+                Button(enabled = code.length == 12, onClick = { remote.pair(code, candidate.takeIf { forCandidate }, multi); if (multi) code = "" else onClose() }) { Text("Koppeln") }
             }
         }
     }
+}
+
+@Composable
+private fun RenameDialog(tv: Tv, onSave: (String) -> Unit, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(tv.title) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Gerät umbenennen") },
+        text = { OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name, z. B. Wohnzimmer") }, singleLine = true) },
+        confirmButton = { TextButton({ onSave(name) }) { Text("Speichern") } },
+        dismissButton = { TextButton(onClose) { Text("Abbrechen") } },
+    )
 }
 
 /** Fragt nur, wenn am Fernseher schon etwas läuft. */

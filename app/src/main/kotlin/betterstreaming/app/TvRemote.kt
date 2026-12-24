@@ -34,10 +34,20 @@ class StreamingApp : Application() {
     }
 }
 
-/** [address]: DIAL-Adresse der YouTube-App (Fire TV) bzw. host:port (Chromecast). */
-data class Tv(val name: String, val kind: Kind, val address: String = "", val screenId: String = "") {
-    enum class Kind(val label: String) { DIAL("Fire TV / Smart-TV"), CAST("Chromecast"), CODE("Per TV-Code") }
-    val key get() = "$kind:$name"
+/**
+ * [name]: wie sich das Gerät selbst nennt, [alias]: vom Nutzer vergeben, [type]: z. B. „Fire TV“ oder „LG-Fernseher“.
+ * [address]: DIAL-Adresse der YouTube-App bzw. host:port (Chromecast). [id]: feste Gerätekennung.
+ */
+data class Tv(
+    val name: String, val kind: Kind, val address: String = "", val screenId: String = "",
+    val type: String = "Smart-TV", val id: String = "", val alias: String = "",
+) {
+    enum class Kind { DIAL, CAST, CODE }
+    val key get() = "$kind:${id.ifEmpty { name }}"
+    /** „TV“ sagt nichts aus, dann lieber die Geräteart. */
+    val title get() = alias.ifEmpty { if (name.trim().lowercase() in GENERIC) type else name }
+
+    private companion object { val GENERIC = setOf("", "tv", "smart tv", "fernseher", "smarttv") }
 }
 
 enum class PlayMode { NOW, NEXT, LAST }
@@ -58,7 +68,7 @@ data class RemoteUi(
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
     val busy: Boolean get() = opening || selected.any { links[it.key]?.busy == true }
-    val names: String get() = selected.joinToString(" + ") { it.name }
+    val names: String get() = selected.joinToString(" + ") { it.title }
 }
 
 /** Eine Fernsteuerung für die ganze App. Gewählte Fernseher bleiben gewählt, bis du sie wechselst. */
@@ -89,7 +99,7 @@ class TvRemote(private val app: Context) {
             links.getOrPut(key) {
                 // Jede Verbindung braucht eine eigene Kennung, sonst hält YouTube sie für dieselbe Fernbedienung.
                 val id = UUID.nameUUIDFromBytes("${deviceId()}/$key".toByteArray()).toString()
-                TvLink(tv, id) { s -> state.update { it.copy(links = it.links + (key to s)) } }
+                TvLink(tv, id, startByAdb = { fireTv(it) { shell -> TvApps(shell).startYouTube() } }, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
         }
     }
@@ -108,7 +118,7 @@ class TvRemote(private val app: Context) {
         targets.forEach { target ->
             target.step { problem ->
                 if (problem != null) failed += if (problem is IllegalStateException) problem.message.orEmpty()
-                    else "${target.tv.name} nicht erreichbar (${problem.message ?: problem.javaClass.simpleName})"
+                    else "${target.tv.title} nicht erreichbar (${problem.message ?: problem.javaClass.simpleName})"
                 if (open.decrementAndGet() == 0) {
                     if (failed.isNotEmpty()) notify(failed.joinToString("\n")) else success?.let { notify(it) }
                     done()
@@ -163,13 +173,32 @@ class TvRemote(private val app: Context) {
         targets.forEach { it.resumeQuietly { if (open.decrementAndGet() == 0) done() } }
     }
 
-    fun pair(code: String, addToGroup: Boolean) = work.execute {
+    fun rename(tv: Tv, alias: String) = edit(tv.key) { it.copy(alias = alias.trim()) }
+
+    /** Ändert ein gespeichertes Gerät überall, wo es vorkommt. */
+    private fun edit(key: String, change: (Tv) -> Tv) {
+        state.update { old ->
+            fun apply(list: List<Tv>) = list.map { if (it.key == key) change(it) else it }
+            old.copy(tvs = apply(old.tvs), selected = apply(old.selected))
+        }
+        state.value.tvs.firstOrNull { it.key == key }?.let { links[key]?.tv = it }
+        save()
+    }
+
+    /** Mit [target] gehört der Code zu diesem schon gefundenen Gerät, sonst entsteht ein neuer Eintrag. */
+    fun pair(code: String, target: Tv?, addToGroup: Boolean) = work.execute {
         try {
             val screen = LoungeClient("Better Streaming", deviceId()).pair(code)
-            val tv = Tv(screen.name, Tv.Kind.CODE, screenId = screen.id)
+            if (target != null) {
+                edit(target.key) { it.copy(screenId = screen.id) }
+                resumeQuietly()
+                notify("${target.title} gekoppelt")
+                return@execute
+            }
+            val tv = Tv(screen.name, Tv.Kind.CODE, screenId = screen.id, type = "Per TV-Code gekoppelt")
             remember(tv)
             select(if (addToGroup) state.value.selected.filter { it.key != tv.key } + tv else listOf(tv))
-            notify("${tv.name} gekoppelt")
+            notify("${tv.title} gekoppelt")
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Koppeln", e)
             notify("Koppeln fehlgeschlagen. Ist der TV-Code noch gültig?")
@@ -189,17 +218,17 @@ class TvRemote(private val app: Context) {
         targets.forEach { tv ->
             thread(isDaemon = true) {
                 answers += try {
-                    check(tv.kind == Tv.Kind.DIAL) { "${tv.name}: ${service.label} geht dort nur über die App am Handy" }
+                    check(tv.kind == Tv.Kind.DIAL) { "${tv.title}: ${service.label} geht dort nur über die App am Handy" }
                     when (fireTv(tv) { TvApps(it).open(service, url) }) {
-                        TvApps.Result.TITLE -> "${service.label} öffnet auf ${tv.name}"
-                        TvApps.Result.APP_ONLY -> if (url == null) "${service.label} öffnet auf ${tv.name}" else "${tv.name}: nur ${service.label} geöffnet, Titel dort suchen"
-                        TvApps.Result.NOT_INSTALLED -> error("${service.label} ist auf ${tv.name} nicht installiert")
+                        TvApps.Result.TITLE -> "${service.label} öffnet auf ${tv.title}"
+                        TvApps.Result.APP_ONLY -> if (url == null) "${service.label} öffnet auf ${tv.title}" else "${tv.title}: nur ${service.label} geöffnet, Titel dort suchen"
+                        TvApps.Result.NOT_INSTALLED -> error("${service.label} ist auf ${tv.title} nicht installiert")
                     }
                 } catch (e: Exception) {
-                    Log.w("BetterStreaming", "Öffnen auf ${tv.name}", e)
+                    Log.w("BetterStreaming", "Öffnen auf ${tv.title}", e)
                     anyFailed.incrementAndGet()
                     if (e is IllegalStateException && e.message != null) e.message!!
-                    else "${tv.name}: Zugriff fehlt. Am Fire TV in den Entwickleroptionen ADB-Debugging einschalten und die Nachfrage bestätigen."
+                    else "${tv.title}: Zugriff fehlt. Am Fire TV in den Entwickleroptionen ADB-Debugging einschalten und die Nachfrage bestätigen."
                 }
                 if (open.decrementAndGet() == 0) {
                     state.update { it.copy(opening = false) }
@@ -231,7 +260,7 @@ class TvRemote(private val app: Context) {
         thread(isDaemon = true) {
             runCatching {
                 DialFinder.locations().forEach { url ->
-                    runCatching { DialFinder.describe(url) }.getOrNull()?.let { remember(Tv(it.name, Tv.Kind.DIAL, it.youtubeUrl)) }
+                    runCatching { DialFinder.describe(url) }.getOrNull()?.let { remember(Tv(it.name, Tv.Kind.DIAL, it.youtubeUrl, type = it.type, id = it.id)) }
                 }
             }.onFailure { Log.i("BetterStreaming", "DIAL-Suche: $it") }
         }
@@ -258,7 +287,9 @@ class TvRemote(private val app: Context) {
             override fun onServiceResolved(found: NsdServiceInfo) {
                 val host = found.host?.hostAddress ?: return
                 val name = found.attributes["fn"]?.toString(Charsets.UTF_8) ?: found.serviceName
-                remember(Tv(name, Tv.Kind.CAST, "$host:${found.port}"))
+                val model = found.attributes["md"]?.toString(Charsets.UTF_8)?.ifBlank { null } ?: "Chromecast"
+                val id = found.attributes["id"]?.toString(Charsets.UTF_8).orEmpty()
+                remember(Tv(name, Tv.Kind.CAST, "$host:${found.port}", type = model, id = id))
             }
             override fun onResolveFailed(failed: NsdServiceInfo, code: Int) {
                 // Ältere Android-Versionen lösen nur ein Gerät gleichzeitig auf.
@@ -269,14 +300,19 @@ class TvRemote(private val app: Context) {
         })
     }
 
-    private fun remember(tv: Tv) {
+    private fun remember(found: Tv) {
+        var stored = found
         state.update { old ->
+            // Einträge aus älteren Versionen haben noch keine Kennung und werden übernommen.
+            fun same(it: Tv) = it.key == found.key || (it.kind == found.kind && it.id.isEmpty() && it.name == found.name)
+            val known = old.tvs.firstOrNull(::same)
+            stored = found.copy(alias = known?.alias.orEmpty(), screenId = found.screenId.ifEmpty { known?.screenId.orEmpty() })
             old.copy(
-                tvs = (old.tvs.filter { it.key != tv.key } + tv).sortedBy { it.name.lowercase() },
-                selected = old.selected.map { if (it.key == tv.key) tv else it }, // neue IP übernehmen
+                tvs = (old.tvs.filterNot(::same) + stored).sortedBy { it.title.lowercase() },
+                selected = old.selected.map { if (same(it)) stored else it }.distinctBy { it.key }, // neue IP übernehmen
             )
         }
-        links[tv.key]?.tv = tv
+        matchLinks()
         save()
     }
 
@@ -285,14 +321,14 @@ class TvRemote(private val app: Context) {
     @Synchronized
     private fun save() {
         val now = state.value
-        val list = JSONArray(now.tvs.map { JSONObject().put("n", it.name).put("k", it.kind.name).put("a", it.address).put("s", it.screenId) })
+        val list = JSONArray(now.tvs.map { JSONObject().put("n", it.name).put("k", it.kind.name).put("a", it.address).put("s", it.screenId).put("t", it.type).put("i", it.id).put("l", it.alias) })
         prefs.edit().putString("tvs", list.toString()).putString("selected", JSONArray(now.selected.map { it.key }).toString()).apply()
     }
 
     private fun load(): RemoteUi = runCatching {
         val list = JSONArray(prefs.getString("tvs", "[]"))
         val tvs = (0 until list.length()).map { list.getJSONObject(it) }
-            .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s")) }
+            .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s"), it.optString("t", "Smart-TV"), it.optString("i"), it.optString("l")) }
         val keys = JSONArray(prefs.getString("selected", "[]"))
         RemoteUi(tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } })
     }.getOrDefault(RemoteUi())
