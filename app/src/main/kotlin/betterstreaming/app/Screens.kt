@@ -83,9 +83,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                     headlineContent = { Text(tv.title) },
                     supportingContent = {
                         val link = ui.links[tv.key]
-                        // Erst wenn dort etwas läuft, steht fest, ob YouTube das Konto angenommen hat.
-                        val account = if (tv.kind != Tv.Kind.CAST || link?.player?.videoId == null) null
-                            else if (link.signedIn) "mit deinem YouTube-Konto" else "ohne dein YouTube-Konto, Werbung möglich"
+                        val account = "mit deinem YouTube-Konto".takeIf { link?.signedIn == true }
                         val text = listOfNotNull(tv.type.takeIf { it != tv.title }, account).joinToString(", ")
                         if (text.isNotEmpty()) Text(text)
                     },

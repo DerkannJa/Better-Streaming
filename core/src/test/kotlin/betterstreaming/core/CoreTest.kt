@@ -252,24 +252,44 @@ class CoreTest {
         assertFalse(c.accountChanged())
     }
 
-    @Test fun `abgelehntes Konto verhindert das Abspielen nicht`() = FakeLounge().use { tv ->
-        tv.rejectBindWith += 401
-        val c = LoungeClient("Test", "id", tv.url, { account() }).also { it.use(it.pair("1")) }
-        c.play(video("aaaaaaaaaaa")); c.play(video("bbbbbbbbbbb"))
-        assertEquals(2, tv.binds)
-        assertEquals(null, tv.cookies.last().second)
-        assertFalse(c.signedIn); assertFalse(c.accountChanged())
+    private val confirmed = """,[2,["loungeStatus",{"devices":"[{\"id\":\"id\",\"user\":\"L\"}]"}]]"""
+
+    @Test fun `ohne bestaetigtes Konto wird nie abgespielt`() {
+        fun attempt(prepare: FakeLounge.() -> Unit, account: () -> Account?) = FakeLounge().use { tv ->
+            tv.prepare()
+            val c = LoungeClient("Test", "id", tv.url, account).also { it.use(it.pair("1")) }
+            assertFailsWith<AccountException> { c.play(video("aaaaaaaaaaa")) }
+            assertFailsWith<AccountException> { c.enqueue("bbbbbbbbbbb") }
+            assertFalse(c.connected)
+            assertTrue(tv.commands.isEmpty())
+            assertTrue(tv.cookies.filter { it.first == "bind" }.all { it.second != null }, "keine Verbindung ohne Konto")
+        }
+        attempt({}) { null }                                          // nicht angemeldet
+        attempt({ rejectBindWith += List(4) { 401 } }) { account() }  // abgelehnt
+        attempt({}) { account() }                                     // nicht bestätigt
+        attempt({ greeting = confirmed.replace("user", "name") }) { account() }
     }
 
-    @Test fun `Kontowechsel wird bemerkt, ohne Konto bleibt alles anonym`() = FakeLounge().use { tv ->
-        var now: Account? = null
-        val c = LoungeClient("Test", "id", tv.url, { now }).also { it.use(it.pair("1")) }
+    @Test fun `einmalige Ablehnung wird mit Konto wiederholt`() = FakeLounge().use { tv ->
+        tv.greeting = confirmed; tv.rejectBindWith += 401
+        val c = LoungeClient("Test", "id", tv.url, { account() }).also { it.use(it.pair("1")) }
         c.play(video("aaaaaaaaaaa"))
-        assertTrue(tv.cookies.all { it.second == null })
-        now = account(); assertTrue(c.accountChanged())
-        c.connect(); assertFalse(c.accountChanged())
+        assertTrue(c.signedIn)
+        assertEquals(1, tv.commands.size)
+    }
+
+    @Test fun `Kontowechsel wird bemerkt, Fernseher mit eigenem Konto bleiben unberuehrt`() = FakeLounge().use { tv ->
+        tv.greeting = confirmed
+        var now: Account? = account()
+        val c = LoungeClient("Test", "id", tv.url, { now }).also { it.use(it.pair("1")) }
+        c.play(video("aaaaaaaaaaa")); assertFalse(c.accountChanged())
         now = account(index = "0"); assertTrue(c.accountChanged())
+        c.connect(); assertFalse(c.accountChanged())
         now = null; assertTrue(c.accountChanged())
+        tv.cookies.clear()
+        val own = client(tv); own.play(video("aaaaaaaaaaa"))
+        assertFalse(own.accountChanged())
+        assertTrue(tv.cookies.all { it.second == null })
     }
 
     @Test fun `Pruefwert wie in YouTubes Webversion, keine Geheimnisse im Text`() {

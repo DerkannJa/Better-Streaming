@@ -9,7 +9,7 @@ Ziele: Fire TV und Chromecast.
 - YouTube: Seite in der App und Teilen-Ziel, Warteschlange, Steuerung. Läuft über das inoffizielle Lounge-Protokoll.
 - Multishare: dasselbe Video auf mehreren Geräten, einmaliger Abgleich der Stelle kurz nach dem Start. „Dieses Handy“ folgt dem Fernseher laufend (YouTube-Einbettung).
 - Filme & Serien: eine Suche über Crunchyroll, Netflix, Disney+, Twitch und MagentaTV (inoffizielle JustWatch-Schnittstelle). Öffnet am Fire TV per ADB; am Handy nur nach ausdrücklichem Tipp.
-- Konto am Chromecast: Ein Chromecast hat kein eigenes YouTube-Konto. Für ihn schickt die App die Anmeldung aus ihrer YouTube-Seite mit, nur an www.youtube.com, damit Premium gilt. Fire TV und Smart-TVs nutzen das dort angemeldete Konto. In der Geräteliste steht, ob YouTube das Konto angenommen hat.
+- Konto am Chromecast: Ein Chromecast hat kein eigenes YouTube-Konto. Für ihn schickt die App die Anmeldung aus ihrer YouTube-Seite mit, nur an www.youtube.com, damit Premium gilt. Fire TV und Smart-TVs nutzen das dort angemeldete Konto. Bestätigt YouTube das Konto nicht, startet dort nichts; einen Rückfall ohne Konto gibt es bewusst nicht.
 - Praxistest bestanden: Fire TV Stick (nach einmaliger Kopplung per TV-Code), Chromecast, Multishare. Offen: Premium am Chromecast, Filme & Serien per ADB.
 - Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sucht beim Öffnen, alle sechs Stunden und beim Verlassen, zeigt das Update an und installiert es, solange sie nicht offen ist. Von Hand: Cast-Symbol, „Nach Updates suchen“. Verlangt Android eine Bestätigung, kommt eine Meldung.
 

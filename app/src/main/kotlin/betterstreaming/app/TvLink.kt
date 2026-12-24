@@ -30,7 +30,7 @@ class TvLink(
         private set
 
     // Fire TV und Smart-TVs spielen mit ihrem eigenen Konto. Nur ein Chromecast hat keins und braucht deins.
-    private val client: LoungeClient = LoungeClient("Better Streaming", deviceId, account = { if (tv.kind == Tv.Kind.CAST) account() else null }, onState = { p -> show(p) })
+    private val client: LoungeClient = LoungeClient("Better Streaming", deviceId, account = account.takeIf { tv.kind == Tv.Kind.CAST }, onState = { p -> show(p) })
 
     private fun show(p: PlayerState) {
         change { old ->
@@ -100,6 +100,7 @@ class TvLink(
     }
 
     private fun prepare() {
+        client.requireAccount()
         val id = when (tv.kind) {
             Tv.Kind.CODE -> tv.screenId
             Tv.Kind.CAST -> castScreen(launch = true) ?: error("YouTube startet auf ${tv.title} nicht")

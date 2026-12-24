@@ -20,6 +20,9 @@ data class PlayerState(
     enum class Status { UNKNOWN, STOPPED, PLAYING, PAUSED, BUFFERING, AD }
 }
 
+/** Ohne bestätigtes Konto wird nichts abgespielt. Die Meldung ist für den Nutzer gedacht. */
+class AccountException(message: String) : IllegalStateException(message)
+
 class LoungeException(message: String, val httpStatus: Int? = null) : IOException(message)
 
 /**
@@ -33,8 +36,8 @@ class LoungeClient(
     private val deviceName: String,
     private val deviceId: String,
     private val base: String = "https://www.youtube.com/api/lounge",
-    /** Mit wessen Konto der Fernseher abspielen soll; null, wenn er selbst angemeldet ist. */
-    private val account: () -> Account? = { null },
+    /** Für Geräte ohne eigene Anmeldung: Abgespielt wird dann nur mit einem von YouTube bestätigten Konto. Null: Gerät ist selbst angemeldet. */
+    private val account: (() -> Account?)? = null,
     private val onState: (PlayerState) -> Unit = {},
 ) {
     private class Session(val token: String, val account: Account?) {
@@ -56,15 +59,16 @@ class LoungeClient(
     /** Ob YouTube das mitgeschickte Konto erkannt hat. */
     @Volatile var signedIn = false
         private set
-    /** Für dieses Konto hat YouTube die Verbindung abgelehnt; nicht bei jedem Befehl neu versuchen. */
-    private var refused: Account? = null
 
     /** Nach An- oder Abmelden am Handy läuft die Verbindung noch mit dem alten Konto. */
     fun accountChanged(): Boolean {
         val current = session ?: return false
-        val now = account()
-        return if (now == null) current.account != null else !now.sameAs(current.account) && !now.sameAs(refused)
+        return account != null && (!signedIn || account.invoke()?.sameAs(current.account) != true)
     }
+
+    /** Vor dem Start der TV-App aufrufen, damit dort nichts umsonst aufgeht. */
+    fun requireAccount(): Account? =
+        if (account == null) null else account.invoke() ?: throw AccountException(NO_LOGIN)
 
     /** Koppelt über den Code aus YouTube am TV: Einstellungen > Mit TV-Code verknüpfen. */
     fun pair(code: String): Screen = pairWith(code.filter(Char::isDigit))
@@ -102,15 +106,25 @@ class LoungeClient(
         val token = token(target.id)
         if (token.isEmpty()) throw LoungeException("${target.name} ist nicht mehr gekoppelt")
 
-        val mine = account()?.takeIf { !it.sameAs(refused) }
-        val fresh = try { bind(token, mine) } catch (e: LoungeException) {
-            if (mine == null || (e.httpStatus ?: 0) !in 300..499) throw e
-            // Lieber mit Werbung abspielen als gar nicht.
-            refused = mine
-            bind(token, null)
-        }
-        session = fresh
+        session = if (account == null) bind(token, null) else bindWithAccount(token)
         onState(state)
+    }
+
+    /** Niemals auf eine Verbindung ohne Konto ausweichen: Dann käme Werbung. */
+    private fun bindWithAccount(token: String): Session {
+        var problem = ""
+        repeat(2) {
+            val mine = requireAccount() // beim zweiten Mal mit inzwischen erneuerten Cookies
+            try {
+                val fresh = bind(token, mine)
+                if (signedIn) return fresh
+                problem = "nicht bestätigt"
+            } catch (e: LoungeException) {
+                if ((e.httpStatus ?: 0) !in 300..499) throw e
+                problem = "abgelehnt, Code ${e.httpStatus}"
+            }
+        }
+        throw AccountException("Nicht gestartet, sonst käme Werbung: YouTube hat dein Konto $problem. Bitte in der App bei YouTube ab- und wieder anmelden.")
     }
 
     private fun bind(token: String, account: Account?): Session {
@@ -298,6 +312,8 @@ class LoungeClient(
     }
 
     companion object {
+        const val NO_LOGIN = "Nicht gestartet, sonst käme Werbung: Bitte zuerst in der App bei YouTube anmelden."
+
         internal fun form(values: Map<String, Any>) = values.entries.joinToString("&") {
             URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value.toString(), "UTF-8")
         }
