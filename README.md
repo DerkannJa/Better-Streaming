@@ -5,12 +5,15 @@ Fernseher einmal wählen, danach geht jedes Video dorthin. Auf dem Handy spielt 
 
 Ziele: Fire TV und Chromecast.
 
-## Stand 0.2-test
+## Stand 0.3
 - YouTube: Seite in der App und Teilen-Ziel, Warteschlange, Steuerung. Läuft über das inoffizielle Lounge-Protokoll.
 - Multishare: dasselbe Video auf mehreren Geräten, einmaliger Abgleich der Stelle kurz nach dem Start.
 - Filme & Serien: eine Suche über Crunchyroll, Netflix, Disney+, Twitch und MagentaTV (inoffizielle JustWatch-Schnittstelle). Öffnet am Fire TV per ADB; am Handy nur nach ausdrücklichem Tipp.
 - Noch nicht geprüft: echte Fernseher, Google-Anmeldung in der WebView, ADB am Fire TV.
-- Offen: fester Signaturschlüssel, Selbst-Update.
+- Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sieht zweimal täglich und beim Verlassen nach und installiert, solange sie nicht offen ist.
+
+## Signatur
+Das Secret `SIGNING_KEY` enthält `<Passwort>:<Base64 des PKCS12-Schlüssels>`. Ohne Secret wird nichts veröffentlicht. Geht der Schlüssel verloren, muss die App einmal neu installiert werden.
 
 ## Befehle
 - Alles prüfen: `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`

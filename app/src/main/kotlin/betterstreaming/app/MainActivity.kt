@@ -1,7 +1,10 @@
 package betterstreaming.app
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.webkit.CookieManager
@@ -45,6 +48,15 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         remote.search() // hält auch die IP des gewählten Fernsehers aktuell
         remote.resumeQuietly()
+        Updates.visible = true
+        if (!BuildConfig.DEBUG) Updates.finishPending(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Updates.visible = false
+        // Beim Verlassen nachsehen: Dann stört der Neustart der App niemanden.
+        if (!BuildConfig.DEBUG) Updates.checkNow(this)
     }
 
     /** Lautstärketasten regeln den Fernseher, solange er eine Lautstärke meldet. */
@@ -112,11 +124,31 @@ private fun Main(remote: TvRemote) {
             if (page == Page.TITLES) TitlesPage(remote, Modifier.fillMaxSize())
         }
     }
+    if (!BuildConfig.DEBUG) AllowUpdates()
     if (picking) TvPicker(ui, remote, multi) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
     }
+}
+
+/** Android verlangt diese Freigabe einmal; danach laufen Updates ohne Zutun. */
+@Composable
+private fun AllowUpdates() {
+    val context = LocalContext.current
+    var ask by rememberSaveable { mutableStateOf(!context.packageManager.canRequestPackageInstalls()) }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Automatische Updates") },
+        text = { Text("Erlaube der App einmal, Updates zu installieren. Danach aktualisiert sie sich selbst.") },
+        confirmButton = {
+            TextButton({
+                ask = false
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+            }) { Text("Erlauben") }
+        },
+        dismissButton = { TextButton({ ask = false }) { Text("Später") } },
+    )
 }
 
 private const val HOME = "https://m.youtube.com/"

@@ -30,6 +30,7 @@ class StreamingApp : Application() {
     override fun onCreate() {
         super.onCreate()
         remote = TvRemote(this)
+        if (!BuildConfig.DEBUG) Updates.schedule(this)
     }
 }
 

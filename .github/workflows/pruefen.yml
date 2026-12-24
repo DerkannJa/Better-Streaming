@@ -1,6 +1,7 @@
-name: Prüfen
+name: Prüfen und veröffentlichen
 on:
   push:
+    paths-ignore: ["**.md"]
   pull_request:
 permissions:
   contents: read
@@ -14,3 +15,36 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+
+  veroeffentlichen:
+    needs: pruefen
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: veroeffentlichen
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Signieren und veröffentlichen
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          NUMMER: ${{ github.run_number }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::Secret SIGNING_KEY fehlt, es wird nichts veröffentlicht."
+            exit 0
+          fi
+          export SIGNING_FILE="$RUNNER_TEMP/key.p12" SIGNING_PASSWORD="${SIGNING_KEY%%:*}"
+          echo "::add-mask::$SIGNING_PASSWORD"
+          printf '%s' "${SIGNING_KEY#*:}" | tr -d '[:space:]' | base64 -d > "$SIGNING_FILE"
+          unset SIGNING_KEY
+          ./gradlew :app:assembleRelease -PbuildNumber="$NUMMER" --no-daemon --console=plain
+          rm -f "$SIGNING_FILE"
+          cp app/build/outputs/apk/release/app-release.apk better-streaming.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify better-streaming.apk
+          echo "$NUMMER" > version.txt
+          gh release create "v0.3.$NUMMER" better-streaming.apk version.txt --target "$GITHUB_SHA" --title "Better Streaming 0.3.$NUMMER" --notes "$(git log -1 --format=%s)"
