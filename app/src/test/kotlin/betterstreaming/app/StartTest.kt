@@ -17,6 +17,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.compose.runtime.mutableStateOf
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -154,5 +155,22 @@ class StartTest {
             assertEquals(listOf(Tv.Kind.CAST, Tv.Kind.DIAL), ui.selected.map { it.kind })
         }
         assertEquals("10.0.0.5", stick.host)
+    }
+
+    @Test fun `App fragt je Version einmal nach dem Update`() {
+        var pressed = 0
+        val update = mutableStateOf(UpdateUi(UpdateUi.Step.CHECKING))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { AskUpdate(update.value) { pressed++ } } } }
+            compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
+            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.LOADING, 98, 10) }
+            compose.onNodeWithText("Später").performClick()
+            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.READY, 98) }
+            compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
+            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.AVAILABLE, 99) }
+            compose.onNodeWithText("Aktualisieren").performClick()
+            compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1, pressed) }
+        }
     }
 }

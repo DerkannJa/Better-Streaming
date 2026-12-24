@@ -141,10 +141,31 @@ private fun VersionRow() {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Better Streaming ${BuildConfig.VERSION_NAME}")
-            if (update.step != UpdateUi.Step.IDLE) Text(update.text, style = MaterialTheme.typography.bodySmall)
+            if (update.text.isNotEmpty()) Text(update.text, style = MaterialTheme.typography.bodySmall)
         }
         TextButton({ Updates.start(context, Updates.Trigger.MANUAL) }, enabled = !update.busy) { Text(if (update.step == UpdateUi.Step.READY) "Installieren" else "Nach Updates suchen") }
     }
+}
+
+/** Fragt je Version einmal. „Später“ heißt: beim Verlassen der App. */
+@Composable
+fun AskUpdate() {
+    val context = LocalContext.current
+    val update by Updates.ui.collectAsStateWithLifecycle()
+    AskUpdate(update) { Updates.start(context, Updates.Trigger.MANUAL) }
+}
+
+@Composable
+internal fun AskUpdate(update: UpdateUi, onInstall: () -> Unit) {
+    var answered by rememberSaveable { mutableIntStateOf(0) }
+    if (!update.worthAsking || update.version == answered) return
+    AlertDialog(
+        onDismissRequest = { answered = update.version },
+        title = { Text("Update verfügbar") },
+        text = { Text("Installiert ist ${BuildConfig.VERSION_NAME}, neu ist ${update.name}. Jetzt aktualisieren?") },
+        confirmButton = { TextButton({ answered = update.version; onInstall() }) { Text("Aktualisieren") } },
+        dismissButton = { TextButton({ answered = update.version }) { Text("Später") } },
+    )
 }
 
 /** Zeigt ein Update von sich aus. Beim Verlassen der App installiert es sich selbst, der Knopf macht es sofort. */

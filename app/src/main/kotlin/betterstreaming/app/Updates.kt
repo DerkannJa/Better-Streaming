@@ -34,10 +34,12 @@ data class UpdateUi(val step: Step = Step.IDLE, val version: Int = 0, val percen
 
     val name get() = "0.3.$version"
     val busy get() = step in setOf(Step.CHECKING, Step.LOADING, Step.INSTALLING)
+    /** Ob die App fragen soll, noch bevor alles geladen ist. */
+    val worthAsking get() = step in setOf(Step.AVAILABLE, Step.LOADING, Step.READY)
     /** Ob es auf dem Hauptbildschirm etwas zu zeigen gibt. */
     val worthShowing get() = step in setOf(Step.AVAILABLE, Step.LOADING, Step.READY, Step.INSTALLING, Step.FAILED)
     val text get() = when (step) {
-        Step.IDLE -> "Installiert: ${BuildConfig.VERSION_NAME}"
+        Step.IDLE -> problem
         Step.CHECKING -> "Sucht nach Updates"
         Step.CURRENT -> "${BuildConfig.VERSION_NAME} ist aktuell"
         Step.AVAILABLE -> "Version $name verfügbar"
@@ -59,6 +61,8 @@ object Updates {
     const val INSTALL = "betterstreaming.INSTALL"
 
     @Volatile var visible = false
+    /** Der Nutzer wollte installieren und erteilt gerade die Freigabe dafür. */
+    @Volatile private var wanted = false
     private val state = MutableStateFlow(UpdateUi())
     val ui: StateFlow<UpdateUi> = state.asStateFlow()
 
@@ -75,8 +79,11 @@ object Updates {
 
     fun start(context: Context, trigger: Trigger) {
         val app = context.applicationContext
-        if (trigger == Trigger.MANUAL && !app.packageManager.canRequestPackageInstalls()) return askForPermission(context)
-        thread(isDaemon = true) { runCatching { run(app, trigger) } }
+        val allowed = app.packageManager.canRequestPackageInstalls()
+        if (trigger == Trigger.MANUAL && !allowed) { wanted = true; return askForPermission(context) }
+        val now = if (wanted && allowed) Trigger.MANUAL else trigger
+        wanted = false
+        thread(isDaemon = true) { runCatching { run(app, now) } }
     }
 
     fun askForPermission(context: Context) {
@@ -110,9 +117,10 @@ object Updates {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Update", e)
-            // Ohne Netz still bleiben, außer der Nutzer hat selbst gesucht.
+            // Von selbst gesucht: Fehler nur im Gerätemenü zeigen, nicht als Störung auf dem Hauptbildschirm.
             state.value = if (trigger == Trigger.MANUAL) UpdateUi(UpdateUi.Step.FAILED, problem = "Update nicht möglich: ${e.message}")
-                else if (before.busy) UpdateUi() else before
+                else if (before.step == UpdateUi.Step.READY) before
+                else UpdateUi(problem = "Letzte Suche nach Updates fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
             throw e
         }
     }

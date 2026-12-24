@@ -158,7 +158,7 @@ private fun Main(remote: TvRemote) {
             }
         }
     }
-    if (!BuildConfig.DEBUG) AllowUpdates()
+    if (!BuildConfig.DEBUG) { AllowUpdates(); AskUpdate() }
     if (picking) TvPicker(ui, remote) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {
@@ -331,7 +331,10 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastS
             loadUrl(HOME)
         }.also { web ->
             pull.addView(web)
-            pull.setOnRefreshListener { web.reload() }
+            pull.setOnRefreshListener {
+                web.reload()
+                if (!BuildConfig.DEBUG) Updates.start(context, Updates.Trigger.OPEN)
+            }
         }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
