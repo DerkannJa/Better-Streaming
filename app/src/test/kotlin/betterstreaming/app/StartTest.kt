@@ -35,7 +35,8 @@ class StartTest {
             compose.onNodeWithText("Filme & Serien").performClick()
             compose.onNodeWithText("Crunchyroll").assertIsDisplayed()
             compose.onNodeWithContentDescription("Multishare", substring = true).performClick()
-            compose.onNodeWithText("Dasselbe auf mehreren Geräten zeigen").assertExists()
+            compose.onNodeWithText("Dieses Handy").assertExists()
+            compose.onNodeWithText("Erst einen Fernseher ankreuzen").assertExists()
             compose.onNodeWithText("Fertig, 0 Geräte").assertExists()
         }
     }
@@ -63,5 +64,20 @@ class StartTest {
         assertEquals("LG-Fernseher", Tv("TV", Tv.Kind.DIAL, type = "LG-Fernseher").title)
         assertEquals("Stick", Tv("Stick", Tv.Kind.DIAL, type = "Fire TV").title)
         assertEquals("Wohnzimmer", Tv("TV", Tv.Kind.DIAL, type = "LG-Fernseher", alias = "Wohnzimmer").title)
+    }
+
+    @Test fun `Handy macht nur zusammen mit einem Fernseher mit`() {
+        val remote = TvRemote(app)
+        remote.usePhone(true)
+        assertFalse(remote.ui.value.withPhone)
+        val tv = Tv("A", Tv.Kind.DIAL, "http://127.0.0.1:1/apps/YouTube")
+        remote.select(listOf(tv))
+        remote.usePhone(true)
+        assertEquals("A + Handy", remote.ui.value.names)
+        remote.select(emptyList())
+        assertFalse(remote.ui.value.withPhone)
+        // Nach einem Neustart spielt das Handy nie ungefragt mit.
+        remote.select(listOf(tv)); remote.usePhone(true)
+        assertFalse(TvRemote(app).ui.value.withPhone)
     }
 }

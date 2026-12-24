@@ -32,7 +32,9 @@ class ShareActivity : ComponentActivity() {
                 fun send(mode: PlayMode) {
                     sent = true
                     remote.play(link, mode) {
-                        runOnUiThread { remote.ui.value.notice?.let { toast(it.text) }; remote.noticeShown(); finish() }
+                        runOnUiThread { remote.ui.value.notice?.let { toast(it.text) }; remote.noticeShown()
+                            if (remote.ui.value.withPhone) startActivity(Intent(this@ShareActivity, MainActivity::class.java))
+                            finish() }
                     }
                 }
                 when {

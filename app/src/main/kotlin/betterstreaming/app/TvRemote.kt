@@ -60,6 +60,8 @@ data class RemoteUi(
     /** Gewählte Geräte. Das erste gibt bei Multishare den Takt vor. */
     val selected: List<Tv> = emptyList(),
     val links: Map<String, LinkState> = emptyMap(),
+    /** Multishare schließt dieses Handy ein. Gilt nur bis zum Beenden der App, nie stillschweigend beim nächsten Start. */
+    val withPhone: Boolean = false,
     val searching: Boolean = false,
     val opening: Boolean = false,
     val notice: Notice? = null,
@@ -68,7 +70,7 @@ data class RemoteUi(
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
     val busy: Boolean get() = opening || selected.any { links[it.key]?.busy == true }
-    val names: String get() = selected.joinToString(" + ") { it.title }
+    val names: String get() = (selected.map { it.title } + listOfNotNull("Handy".takeIf { withPhone })).joinToString(" + ")
 }
 
 /** Eine Fernsteuerung für die ganze App. Gewählte Fernseher bleiben gewählt, bis du sie wechselst. */
@@ -81,8 +83,12 @@ class TvRemote(private val app: Context) {
 
     init { matchLinks() }
 
+    fun usePhone(on: Boolean) = state.update { it.copy(withPhone = on && it.selected.isNotEmpty()) }
+
+    fun report(text: String) = notify(text)
+
     fun select(tvs: List<Tv>) {
-        state.update { it.copy(selected = tvs) }
+        state.update { it.copy(selected = tvs, withPhone = it.withPhone && tvs.isNotEmpty()) }
         save()
         matchLinks()
         resumeQuietly()

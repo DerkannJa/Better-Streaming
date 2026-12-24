@@ -35,7 +35,7 @@ fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme 
 @Composable
 fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
-    var multi by remember { mutableStateOf(startMulti || ui.selected.size > 1) }
+    var multi by remember { mutableStateOf(startMulti || ui.selected.size > 1 || ui.withPhone) }
     var renaming by remember { mutableStateOf<Tv?>(null) }
     // Ein Code gehört meist zum gewählten Gerät, das sich nicht von selbst koppeln ließ.
     val candidate = ui.selected.singleOrNull()?.takeIf { it.kind == Tv.Kind.DIAL }
@@ -48,13 +48,16 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
             Row(
                 Modifier.fillMaxWidth().toggleable(multi, role = Role.Switch) { on ->
                     multi = on
-                    if (!on && ui.selected.size > 1) remote.select(ui.selected.take(1))
+                    if (!on) {
+                        remote.usePhone(false)
+                        if (ui.selected.size > 1) remote.select(ui.selected.take(1))
+                    }
                 }.padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Multishare")
-                    Text("Dasselbe auf mehreren Geräten zeigen", style = MaterialTheme.typography.bodySmall)
+                    Text("Dasselbe auf mehreren Geräten zeigen, auch am Handy", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(multi, onCheckedChange = null)
             }
@@ -73,9 +76,17 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, startMulti: Boolean = false, onClos
                     modifier = row,
                 )
             }
+            if (multi) ListItem(
+                headlineContent = { Text("Dieses Handy") },
+                supportingContent = { Text(if (ui.selected.isEmpty()) "Erst einen Fernseher ankreuzen" else "Läuft mit dem Fernseher mit") },
+                leadingContent = { Checkbox(ui.withPhone, null, enabled = ui.selected.isNotEmpty()) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
+            )
             if (!ui.searching && ui.tvs.isEmpty()) Text("Nichts gefunden. Ist das Handy im selben WLAN?", Modifier.padding(vertical = 12.dp))
             if (multi) Button(onClose, Modifier.fillMaxWidth().height(56.dp), enabled = ui.selected.isNotEmpty()) {
-                Text(if (ui.selected.size == 1) "Fertig, 1 Gerät" else "Fertig, ${ui.selected.size} Geräte")
+                val count = ui.selected.size + if (ui.withPhone) 1 else 0
+                Text(if (count == 1) "Fertig, 1 Gerät" else "Fertig, $count Geräte")
             }
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("Mit TV-Code koppeln", style = MaterialTheme.typography.titleMedium)
@@ -138,7 +149,7 @@ fun Player(ui: RemoteUi, remote: TvRemote, onPickTv: (multi: Boolean) -> Unit) {
                 if (ui.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Wechseln")
             }
                 IconButton({ onPickTv(true) }) {
-                    Icon(Icons.Default.Devices, "Multishare: auf mehreren Geräten zeigen", tint = if (ui.selected.size > 1) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    Icon(Icons.Default.Devices, "Multishare: auf mehreren Geräten zeigen", tint = if (ui.selected.size > 1 || ui.withPhone) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                 }
             }
             if (p.videoId == null) return@Column

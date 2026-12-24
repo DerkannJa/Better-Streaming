@@ -216,4 +216,17 @@ class CoreTest {
         assertTrue(tv("org.smarttube.stable").startYouTube())
         assertFalse(tv("com.x").startYouTube())
     }
+
+    @Test fun `Handy pendelt sich trotz Ladezeit auf den Fernseher ein`() {
+        val sync = PhoneSync()
+        var tv = 100.0; var phone = 90.0; var jumps = 0
+        repeat(20) {
+            sync.target(tv, phone)?.let { phone = it - 1.5; jumps++ } // jeder Sprung kostet 1,5 s Laden
+            tv += 1; phone += 1
+        }
+        assertTrue(kotlin.math.abs(tv - phone) <= PhoneSync.TOLERANCE, "Abstand ${tv - phone}")
+        assertEquals(2, jumps)
+        sync.tvJumped()
+        assertEquals(500.0 + 1.5, sync.target(500.0, phone)!!, 0.01)
+    }
 }

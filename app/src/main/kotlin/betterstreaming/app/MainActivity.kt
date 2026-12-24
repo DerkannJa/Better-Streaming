@@ -2,6 +2,7 @@ package betterstreaming.app
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -24,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
@@ -70,6 +72,7 @@ class MainActivity : ComponentActivity() {
         volumeStep(keyCode) != null || super.onKeyUp(keyCode, event)
 
     private fun volumeStep(keyCode: Int): Int? = when {
+        remote.ui.value.withPhone -> null // dann stellen die Tasten wie gewohnt das Handy ein
         remote.ui.value.links.values.all { it.player.volume == null } -> null
         keyCode == KeyEvent.KEYCODE_VOLUME_UP -> 5
         keyCode == KeyEvent.KEYCODE_VOLUME_DOWN -> -5
@@ -105,10 +108,12 @@ private fun Main(remote: TvRemote) {
         if (now.selected.isEmpty()) { multi = false; picking = true }
         else if (!now.askFirst(link)) { remote.play(link); waiting = null }
     }
+    val phonePlays = ui.withPhone && ui.player.videoId != null
+    val fullscreen = phonePlays && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Column {
+            if (!fullscreen) Column {
                 Player(ui, remote) { multi = it; picking = true }
                 NavigationBar {
                     Page.entries.forEach { p ->
@@ -118,10 +123,14 @@ private fun Main(remote: TvRemote) {
             }
         },
     ) { space ->
-        Box(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) {
-            // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
-            YouTubePage(page == Page.YOUTUBE, Modifier.fillMaxSize()) { waiting = it }
-            if (page == Page.TITLES) TitlesPage(remote, Modifier.fillMaxSize())
+        Column(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) {
+            // Quer gehalten füllt das Video das Handy.
+            if (phonePlays) PhonePlayer(ui.shown, remote::report, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9))
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
+                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize()) { waiting = it }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, Modifier.fillMaxSize())
+            }
         }
     }
     if (!BuildConfig.DEBUG) AllowUpdates()
