@@ -1,0 +1,10 @@
+<resources>
+    <color name="ground">#111418</color>
+    <style name="Theme.Glotze" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+    <style name="Theme.Glotze.Overlay" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

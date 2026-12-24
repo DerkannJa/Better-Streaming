@@ -1,0 +1,165 @@
+package glotze.core
+
+import com.sun.net.httpserver.HttpServer
+import java.io.DataInputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+import kotlin.test.*
+
+class CoreTest {
+    /** Nachgebauter YouTube-Server: zählt Sitzungen und kann Befehle ablehnen. */
+    private class FakeLounge : AutoCloseable {
+        val commands = mutableListOf<Map<String, String>>()
+        val queries = mutableListOf<Map<String, String>>()
+        var binds = 0
+        val rejectWith = ArrayDeque<Int>()
+        var events = ""
+        private val pool = Executors.newCachedThreadPool()
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = pool
+            createContext("/") { x ->
+                val query = fields(x.requestURI.rawQuery.orEmpty())
+                val body = fields(x.requestBody.reader().readText())
+                var status = 200
+                val answer = when {
+                    x.requestURI.path.endsWith("get_screen") -> """{"screen":{"screenId":"S1","name":"Wohnzimmer","loungeToken":"T"}}"""
+                    x.requestURI.path.endsWith("token_batch") -> """{"screens":[{"screenId":"S1","loungeToken":"T"}]}"""
+                    x.requestMethod == "GET" -> events
+                    "req0__sc" in body -> {
+                        val code = rejectWith.removeFirstOrNull()
+                        if (code != null) { status = code; "Unknown SID" } else { commands += body; queries += query; "OK" }
+                    }
+                    else -> { binds++; chunk("""[[0,["c","sid$binds","",8]],[1,["S","g$binds"]]]""" + "\n") }
+                }.toByteArray()
+                x.sendResponseHeaders(status, answer.size.toLong())
+                x.responseBody.use { it.write(answer) }
+            }
+            start()
+        }
+        val url get() = "http://127.0.0.1:${server.address.port}"
+        override fun close() { server.stop(0); pool.shutdownNow() }
+        private fun fields(s: String) = s.split('&').filter { '=' in it }
+            .associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+        companion object { fun chunk(json: String) = "${json.length}\n$json" }
+    }
+
+    private fun client(server: FakeLounge) = LoungeClient("Test", "id", server.url).also { it.use(it.pair("123 456-789")) }
+    private fun video(id: String) = YouTubeLink(id, null, 0)
+
+    @Test fun `zweites Video bleibt in derselben Sitzung`() = FakeLounge().use { tv ->
+        val c = client(tv)
+        c.play(video("aaaaaaaaaaa")); c.play(video("bbbbbbbbbbb")); c.enqueue("ccccccccccc")
+        assertEquals(1, tv.binds)
+        assertEquals(listOf("setPlaylist", "setPlaylist", "addVideo"), tv.commands.map { it["req0__sc"] })
+        assertEquals(listOf("0", "1", "2"), tv.commands.map { it["ofs"] })
+        assertEquals("sid1", tv.queries.last()["SID"])
+    }
+
+    @Test fun `abgelaufene Sitzung wird unbemerkt erneuert`() {
+        for (code in listOf(400, 401, 404, 410)) FakeLounge().use { tv ->
+            val c = client(tv)
+            c.play(video("aaaaaaaaaaa"))
+            tv.rejectWith += code
+            c.play(video("bbbbbbbbbbb"))
+            assertEquals(2, tv.binds)
+            assertEquals("bbbbbbbbbbb", tv.commands.last()["req0_videoId"])
+            assertEquals("sid2", tv.queries.last()["SID"])
+        }
+    }
+
+    @Test fun `Serverfehler wird gemeldet und nicht wiederholt`() = FakeLounge().use { tv ->
+        val c = client(tv)
+        c.play(video("aaaaaaaaaaa"))
+        tv.rejectWith += 500
+        assertEquals(500, assertFailsWith<LoungeException> { c.enqueue("bbbbbbbbbbb") }.httpStatus)
+        assertEquals(1, tv.commands.size)
+    }
+
+    @Test fun `Meldungen vom Fernseher auch mit Umlauten`() = FakeLounge().use { tv ->
+        tv.events = FakeLounge.chunk("""[[2,["nowPlaying",{"videoId":"aaaaaaaaaaa","title":"Käse 🧀","state":"1","currentTime":"12.5","duration":"100"}]]]""" + "\n") +
+            FakeLounge.chunk("""[[3,["onVolumeChanged",{"volume":"40","muted":"false"}]],[4,["onStateChange",{"state":"2","currentTime":"13"}]]]""" + "\n")
+        val c = client(tv); c.connect()
+        assertTrue(c.listen())
+        assertEquals(PlayerState("aaaaaaaaaaa", PlayerState.Status.PAUSED, 13.0, 100.0, 40), c.state)
+    }
+
+    @Test fun `ausgeschalteter Fernseher beendet die Sitzung, naechstes Video verbindet neu`() = FakeLounge().use { tv ->
+        tv.events = FakeLounge.chunk("""[[2,["loungeScreenDisconnected",{"reason":"x"}]]]""" + "\n")
+        val c = client(tv); c.connect()
+        assertFalse(c.listen()); assertFalse(c.connected)
+        c.play(video("aaaaaaaaaaa"))
+        assertEquals(2, tv.binds)
+    }
+
+    @Test fun `Links`() {
+        val id = "dQw4w9WgXcQ"
+        for (s in listOf("https://youtu.be/$id?si=abc", "Schau mal: https://www.youtube.com/watch?v=$id&pp=x", "https://m.youtube.com/shorts/$id", "https://youtube.com/live/$id"))
+            assertEquals(id, YouTubeLink.parse(s)?.videoId, s)
+        assertEquals(YouTubeLink(id, "PL1", 3723), YouTubeLink.parse("https://www.youtube.com/watch?v=$id&list=PL1&t=1h2m3s"))
+        assertEquals(YouTubeLink(null, "PL1", 0), YouTubeLink.parse("https://www.youtube.com/playlist?list=PL1"))
+        assertNull(YouTubeLink.parse("https://example.com/watch?v=$id"))
+        assertNull(YouTubeLink.parse("https://www.youtube.com/@kanal"))
+    }
+
+    private fun cast(running: Boolean): List<String> {
+        val seen = mutableListOf<String>()
+        ServerSocket(0).use { server ->
+            val tv = thread {
+                server.accept().use { s ->
+                    val input = DataInputStream(s.getInputStream())
+                    fun say(from: String, json: String) = s.getOutputStream().write(CastLauncher.frame(CastLauncher.encode(CastLauncher.Message(from, "sender-0", "n", json))))
+                    val app = """{"type":"RECEIVER_STATUS","status":{"applications":[{"appId":"233637DE","transportId":"web-1"}]}}"""
+                    while (true) {
+                        val m = CastLauncher.decode(ByteArray(input.readInt()).also(input::readFully))
+                        val type = org.json.JSONObject(m.payload).getString("type")
+                        seen += "$type>${m.target}"
+                        when (type) {
+                            "GET_STATUS" -> { say("receiver-0", """{"type":"PING"}"""); say("receiver-0", if (running) app else """{"type":"RECEIVER_STATUS","status":{}}""") }
+                            "LAUNCH" -> say("receiver-0", app)
+                            "getMdxSessionStatus" -> { say("web-1", """{"type":"mdxSessionStatus","data":{"screenId":"CAST1"}}"""); return@thread }
+                        }
+                    }
+                }
+            }
+            Socket("127.0.0.1", server.localPort).use { assertEquals("CAST1", CastLauncher.screenId(it, 5_000)) }
+            tv.join(5_000)
+        }
+        return seen
+    }
+
+    @Test fun `Chromecast startet YouTube nur wenn noetig`() {
+        val cold = cast(running = false)
+        assertTrue("LAUNCH>receiver-0" in cold && "PONG>receiver-0" in cold && "CONNECT>web-1" in cold)
+        assertFalse("LAUNCH>receiver-0" in cast(running = true))
+    }
+
+    @Test fun `Chromecast wird beim stillen Nachsehen nicht gestartet`() = ServerSocket(0).use { server ->
+        val seen = mutableListOf<String>()
+        thread {
+            server.accept().use { s ->
+                val input = DataInputStream(s.getInputStream())
+                runCatching {
+                    while (true) {
+                        val m = CastLauncher.decode(ByteArray(input.readInt()).also(input::readFully))
+                        synchronized(seen) { seen += m.payload }
+                        if ("GET_STATUS" in m.payload) s.getOutputStream().write(CastLauncher.frame(CastLauncher.encode(CastLauncher.Message("receiver-0", "sender-0", "n", """{"type":"RECEIVER_STATUS","status":{}}"""))))
+                    }
+                }
+            }
+        }.let { tv ->
+            Socket("127.0.0.1", server.localPort).use { assertNull(CastLauncher.screenId(it, 5_000, launch = false)) }
+            tv.join(5_000)
+        }
+        assertTrue(seen.none { "LAUNCH" in it })
+    }
+
+    @Test fun `Fire TV Beschreibung`() {
+        val ns = """<service xmlns="urn:dial-multiscreen-org:schemas:dial"><state>running</state><additionalData><screenId>F1</screenId></additionalData></service>"""
+        assertEquals("F1", DialFinder.text(ns.toByteArray(), "screenId"))
+        assertEquals("http://1.2.3.4:8008/dd.xml", DialFinder.location("HTTP/1.1 200 OK\r\nLOCATION: http://1.2.3.4:8008/dd.xml\r\n"))
+    }
+}
