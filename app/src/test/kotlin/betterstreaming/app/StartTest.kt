@@ -141,4 +141,18 @@ class StartTest {
             compose.onNodeWithText("Nach Updates suchen").assertExists()
         }
     }
+
+    @Test fun `Chromecast erscheint nur einmal`() {
+        val cast = Tv("Schlafzimmer", Tv.Kind.CAST, "10.0.0.5:8009", type = "Chromecast", id = "aabb01")
+        val sameId = Tv("Schlafzimmer", Tv.Kind.DIAL, "http://10.0.0.9:8008/apps/YouTube", type = "Google-Fernseher", id = "uuid:AABB-01", alias = "Bett")
+        val sameHost = sameId.copy(address = "http://10.0.0.5:8008/apps/YouTube", id = "uuid:ff")
+        // Ein anderes Gerät kann eine frühere Adresse des Chromecast bekommen haben.
+        val stick = Tv("Stick", Tv.Kind.DIAL, "http://10.0.0.5:8009/apps/YouTube", type = "Fire TV", id = "uuid:cc")
+        for (double in listOf(sameId, sameHost)) {
+            val ui = RemoteUi(tvs = listOf(double, cast, stick), selected = listOf(double, stick)).withoutDoubles()
+            assertEquals(listOf("Bett", "Stick"), ui.tvs.map { it.title })
+            assertEquals(listOf(Tv.Kind.CAST, Tv.Kind.DIAL), ui.selected.map { it.kind })
+        }
+        assertEquals("10.0.0.5", stick.host)
+    }
 }

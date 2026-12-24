@@ -207,6 +207,7 @@ class CoreTest {
     @Test fun `Geraeteart aus dem Hersteller`() {
         assertEquals("Fire TV", DialFinder.typeOf("Amazon"))
         assertEquals("LG-Fernseher", DialFinder.typeOf("LG Electronics"))
+        assertEquals("Chromecast", DialFinder.typeOf("Google Inc."))
         assertEquals("Smart-TV", DialFinder.typeOf(""))
     }
 

@@ -47,7 +47,31 @@ data class Tv(
     /** „TV“ sagt nichts aus, dann lieber die Geräteart. */
     val title get() = alias.ifEmpty { if (name.trim().lowercase() in GENERIC) type else name }
 
-    private companion object { val GENERIC = setOf("", "tv", "smart tv", "fernseher", "smarttv") }
+    /** IP-Adresse, leer bei Kopplung per TV-Code. */
+    val host get() = address.substringAfter("://").substringBefore('/').substringBefore(':')
+
+    /** Ein Chromecast meldet sich über Cast und zusätzlich über DIAL; steuern lässt er sich nur über Cast richtig. */
+    fun isSecondEntryOf(other: Tv): Boolean {
+        if (kind != Kind.DIAL || other.kind != Kind.CAST) return false
+        fun plain(id: String) = id.lowercase().removePrefix("uuid:").replace("-", "")
+        return (id.isNotEmpty() && plain(id) == plain(other.id)) || (type in GOOGLE && host == other.host)
+    }
+
+    private companion object {
+        val GOOGLE = setOf("Chromecast", "Google-Fernseher") // zweiter Name aus Versionen bis 0.3.7
+        val GENERIC = setOf("", "tv", "smart tv", "fernseher", "smarttv")
+    }
+}
+
+/** Fasst doppelt gefundene Geräte zusammen und übernimmt dabei den vergebenen Namen. */
+fun RemoteUi.withoutDoubles(): RemoteUi {
+    val merged = tvs.associateWith { tv -> tvs.firstOrNull { tv.isSecondEntryOf(it) } }
+    if (merged.values.all { it == null }) return this
+    val kept = tvs.filter { merged[it] == null }.map { tv ->
+        tv.copy(alias = tv.alias.ifEmpty { merged.entries.firstOrNull { it.value == tv }?.key?.alias.orEmpty() })
+    }
+    fun current(tv: Tv) = (merged[tvs.firstOrNull { it.key == tv.key }] ?: tv).let { target -> kept.firstOrNull { it.key == target.key } ?: tv }
+    return copy(tvs = kept, selected = selected.map(::current).distinctBy { it.key })
 }
 
 enum class PlayMode { NOW, NEXT, LAST }
@@ -316,7 +340,7 @@ class TvRemote(private val app: Context) {
             old.copy(
                 tvs = (old.tvs.filterNot(::same) + stored).sortedBy { it.title.lowercase() },
                 selected = old.selected.map { if (same(it)) stored else it }.distinctBy { it.key }, // neue IP übernehmen
-            )
+            ).withoutDoubles()
         }
         matchLinks()
         save()
@@ -336,7 +360,7 @@ class TvRemote(private val app: Context) {
         val tvs = (0 until list.length()).map { list.getJSONObject(it) }
             .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s"), it.optString("t", "Smart-TV"), it.optString("i"), it.optString("l")) }
         val keys = JSONArray(prefs.getString("selected", "[]"))
-        RemoteUi(tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } })
+        RemoteUi(tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } }).withoutDoubles()
     }.getOrDefault(RemoteUi())
 
     @Synchronized

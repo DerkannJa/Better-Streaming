@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -166,7 +167,12 @@ private fun RenameDialog(tv: Tv, onSave: (String) -> Unit, onClose: () -> Unit) 
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Gerät umbenennen") },
-        text = { OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name, z. B. Wohnzimmer") }, singleLine = true) },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name, z. B. Wohnzimmer") }, singleLine = true)
+                if (tv.host.isNotEmpty()) SelectionContainer { Text("IP-Adresse: ${tv.host}", Modifier.padding(top = 12.dp)) }
+            }
+        },
         confirmButton = { TextButton({ onSave(name) }) { Text("Speichern") } },
         dismissButton = { TextButton(onClose) { Text("Abbrechen") } },
     )

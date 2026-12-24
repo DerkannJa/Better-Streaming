@@ -63,6 +63,7 @@ object DialFinder {
         val maker = manufacturer.trim().substringBefore(' ').trimEnd(',')
         return when {
             maker.equals("Amazon", true) || maker.startsWith("Amazon", true) -> "Fire TV"
+            maker.equals("Google", true) -> "Chromecast"
             maker.isEmpty() -> "Smart-TV"
             else -> "$maker-Fernseher"
         }
