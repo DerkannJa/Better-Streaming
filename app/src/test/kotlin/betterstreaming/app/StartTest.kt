@@ -1,14 +1,16 @@
-package glotze.app
+package betterstreaming.app
 
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import glotze.core.PlayerState
-import glotze.core.YouTubeLink
+import betterstreaming.core.PlayerState
+import betterstreaming.core.YouTubeLink
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +30,16 @@ class StartTest {
         }
     }
 
+    @Test fun `Multishare und Dienste sind erreichbar`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Filme & Serien").performClick()
+            compose.onNodeWithText("Crunchyroll").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Multishare", substring = true).performClick()
+            compose.onNodeWithText("Dasselbe auf mehreren Geräten zeigen").assertExists()
+            compose.onNodeWithText("Fertig, 0 Geräte").assertExists()
+        }
+    }
+
     @Test fun `Teilen ohne Fernseher fragt nach dem Geraet`() {
         val share = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND)
             .putExtra(Intent.EXTRA_TEXT, "https://youtu.be/dQw4w9WgXcQ?si=x")
@@ -38,8 +50,12 @@ class StartTest {
 
     @Test fun `Nachfrage nur wenn schon etwas laeuft`() {
         val link = YouTubeLink("dQw4w9WgXcQ", null, 0)
+        val a = Tv("A", Tv.Kind.CODE); val b = Tv("B", Tv.Kind.CODE)
+        // Bei Multishare reicht ein Gerät, auf dem schon etwas läuft.
+        val group = RemoteUi(selected = listOf(a, b), links = mapOf(a.key to LinkState(), b.key to LinkState(PlayerState("aaaaaaaaaaa", PlayerState.Status.PAUSED))))
+        assertEquals("aaaaaaaaaaa", group.player.videoId)
         assertFalse(RemoteUi().askFirst(link))
-        assertTrue(RemoteUi(player = PlayerState("aaaaaaaaaaa", PlayerState.Status.PAUSED)).askFirst(link))
+        assertTrue(group.askFirst(link))
         assertEquals("1:02:03", clock(3723.0))
     }
 }

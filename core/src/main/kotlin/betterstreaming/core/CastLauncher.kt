@@ -1,4 +1,4 @@
-package glotze.core
+package betterstreaming.core
 
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

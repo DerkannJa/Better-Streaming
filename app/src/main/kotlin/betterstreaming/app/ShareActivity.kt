@@ -1,4 +1,4 @@
-package glotze.app
+package betterstreaming.app
 
 import android.content.Intent
 import android.os.Bundle
@@ -7,13 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import glotze.core.YouTubeLink
+import betterstreaming.core.YouTubeLink
 
 /** „Teilen“ aus der YouTube-App: schickt das Video an den Fernseher, ohne die App zu wechseln. */
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val remote = (application as GlotzeApp).remote
+        val remote = (application as StreamingApp).remote
         val link = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(YouTubeLink::parse)
         if (link == null) {
             toast("Kein YouTube-Video")
@@ -21,23 +21,25 @@ class ShareActivity : ComponentActivity() {
             return
         }
         setContent {
-            GlotzeTheme {
+            StreamingTheme {
                 val ui by remote.ui.collectAsStateWithLifecycle()
                 var sent by remember { mutableStateOf(false) }
+                var picking by remember { mutableStateOf(remote.ui.value.selected.isEmpty()) }
                 var checked by remember { mutableStateOf(false) }
                 // Erst nachsehen, ob schon etwas läuft, damit Teilen kein laufendes Video ersetzt.
-                LaunchedEffect(ui.selected?.key) { checked = false; remote.resumeQuietly { runOnUiThread { checked = true } } }
+                LaunchedEffect(picking) { if (picking) return@LaunchedEffect
+                    remote.resumeQuietly { runOnUiThread { checked = true } } }
                 fun send(mode: PlayMode) {
                     sent = true
                     remote.play(link, mode) {
-                        runOnUiThread { remote.ui.value.message?.let(::toast); remote.messageShown(); finish() }
+                        runOnUiThread { remote.ui.value.notice?.let { toast(it.text) }; remote.noticeShown(); finish() }
                     }
                 }
                 when {
                     sent -> Unit
-                    ui.selected == null -> TvPicker(ui, remote) { if (remote.ui.value.selected == null) finish() }
+                    picking -> TvPicker(ui, remote) { if (remote.ui.value.selected.isEmpty()) finish() else picking = false }
                     !checked -> Unit
-                    ui.askFirst(link) -> PlayChoice(ui.selected!!.name, ::send, ::finish)
+                    ui.askFirst(link) -> PlayChoice(ui.names, ::send, ::finish)
                     else -> LaunchedEffect(Unit) { send(PlayMode.NOW) }
                 }
             }

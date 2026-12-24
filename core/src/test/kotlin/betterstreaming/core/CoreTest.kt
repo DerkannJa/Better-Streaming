@@ -1,4 +1,4 @@
-package glotze.core
+package betterstreaming.core
 
 import com.sun.net.httpserver.HttpServer
 import java.io.DataInputStream
@@ -161,5 +161,33 @@ class CoreTest {
         val ns = """<service xmlns="urn:dial-multiscreen-org:schemas:dial"><state>running</state><additionalData><screenId>F1</screenId></additionalData></service>"""
         assertEquals("F1", DialFinder.text(ns.toByteArray(), "screenId"))
         assertEquals("http://1.2.3.4:8008/dd.xml", DialFinder.location("HTTP/1.1 200 OK\r\nLOCATION: http://1.2.3.4:8008/dd.xml\r\n"))
+    }
+
+    @Test fun `Suche zeigt nur enthaltene Angebote der eigenen Dienste`() {
+        fun offer(kind: String, name: String, url: String) = """{"monetizationType":"$kind","standardWebURL":"$url","package":{"technicalName":"$name"}}"""
+        fun node(title: String, vararg offers: String) = """{"node":{"objectType":"SHOW","content":{"title":"$title","originalReleaseYear":2023,"posterUrl":"/poster/1/{profile}/x.{format}"},"offers":[${offers.joinToString(",")}]}}"""
+        val found = TitleSearch().parse("""{"data":{"popularTitles":{"edges":[${node("Frieren", offer("FLATRATE", "netflix", "https://n/1"), offer("FLATRATE", "netflix", "https://n/2"), offer("FLATRATE", "crunchyroll", "https://c/1"), offer("BUY", "disneyplus", "https://d/1"))},${node("Nur Kauf", offer("BUY", "thalia", "https://t/1"))}]}}}""")
+        assertEquals(listOf(Title("Frieren", 2023, true, "https://images.justwatch.com/poster/1/s166/x.jpg", mapOf(Service.CRUNCHYROLL to "https://c/1", Service.NETFLIX to "https://n/1"))), found)
+        assertEquals(Service.CRUNCHYROLL, found[0].offers.keys.first())
+    }
+
+    @Test fun `Dienste am Fire TV`() {
+        val ran = mutableListOf<String>()
+        fun tv(start: String) = TvApps { c ->
+            ran += c
+            when { c.startsWith("pm") -> "package:com.netflix.ninja\npackage:com.x\n"; c.startsWith("am") -> start; else -> "Events injected: 1" }
+        }
+        assertEquals(TvApps.Result.TITLE, tv("Starting: Intent").open(Service.NETFLIX, "https://www.netflix.com/title/1"))
+        assertTrue(ran.last().endsWith("-p com.netflix.ninja") && "'https://www.netflix.com/title/1'" in ran.last())
+        assertEquals(TvApps.Result.APP_ONLY, tv("Error: Activity not started").open(Service.NETFLIX, "https://www.netflix.com/title/1"))
+        assertEquals(TvApps.Result.NOT_INSTALLED, tv("").open(Service.DISNEY, null))
+        ran.clear()
+        assertEquals(TvApps.Result.APP_ONLY, tv("ok").open(Service.NETFLIX, "https://x/';reboot;'"))
+        assertTrue(ran.none { "reboot" in it })
+    }
+
+    @Test fun `Multishare gleicht nur Abweichler an`() {
+        assertEquals(mapOf("b" to 100.0), GroupSync.corrections("a", mapOf("a" to 100.0, "b" to 96.0, "c" to 100.9, "d" to null)))
+        assertEquals(emptyMap(), GroupSync.corrections("a", mapOf("a" to null, "b" to 96.0)))
     }
 }

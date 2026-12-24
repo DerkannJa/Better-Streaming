@@ -1,4 +1,4 @@
-package glotze.core
+package betterstreaming.core
 
 import java.net.URI
 import java.net.URLDecoder

@@ -1,8 +1,9 @@
-package glotze.app
+package betterstreaming.app
 
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -12,23 +13,32 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import glotze.core.YouTubeLink
+import betterstreaming.core.YouTubeLink
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
-    private val remote get() = (application as GlotzeApp).remote
+    private val remote get() = (application as StreamingApp).remote
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { GlotzeTheme { Main(remote) } }
+        setContent { StreamingTheme { Main(remote) } }
     }
 
     override fun onStart() {
@@ -48,36 +58,64 @@ class MainActivity : ComponentActivity() {
         volumeStep(keyCode) != null || super.onKeyUp(keyCode, event)
 
     private fun volumeStep(keyCode: Int): Int? = when {
-        remote.ui.value.player.volume == null -> null
+        remote.ui.value.links.values.all { it.player.volume == null } -> null
         keyCode == KeyEvent.KEYCODE_VOLUME_UP -> 5
         keyCode == KeyEvent.KEYCODE_VOLUME_DOWN -> -5
         else -> null
     }
 }
 
+private enum class Page(val label: String, val icon: ImageVector) {
+    YOUTUBE("YouTube", Icons.Default.SmartDisplay), TITLES("Filme & Serien", Icons.Default.Movie)
+}
+
 @Composable
 private fun Main(remote: TvRemote) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val browser = LocalUriHandler.current
+    var page by rememberSaveable { mutableStateOf(Page.YOUTUBE) }
     var picking by remember { mutableStateOf(false) }
+    var multi by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
-    LaunchedEffect(ui.message) { ui.message?.let { remote.messageShown(); snackbar.showSnackbar(it) } }
-    LaunchedEffect(waiting, ui.selected) {
+    LaunchedEffect(Unit) {
+        remote.ui.map { it.notice }.distinctUntilChanged().filterNotNull().collect { note ->
+            remote.noticeShown()
+            // Am Handy öffnet sich etwas nur auf ausdrücklichen Tipp.
+            val answer = snackbar.showSnackbar(note.text, note.phoneUrl?.let { "Am Handy" }, duration = if (note.phoneUrl != null) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (answer == SnackbarResult.ActionPerformed) note.phoneUrl?.let { runCatching { browser.openUri(it) } }
+        }
+    }
+    LaunchedEffect(waiting, picking) {
         val link = waiting ?: return@LaunchedEffect
+        if (picking) return@LaunchedEffect
         val now = remote.ui.value
-        if (now.selected == null) picking = true
+        if (now.selected.isEmpty()) { multi = false; picking = true }
         else if (!now.askFirst(link)) { remote.play(link); waiting = null }
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { Player(ui, remote) { picking = true } },
+        bottomBar = {
+            Column {
+                Player(ui, remote) { multi = it; picking = true }
+                NavigationBar {
+                    Page.entries.forEach { p ->
+                        NavigationBarItem(page == p, { page = p }, { Icon(p.icon, null) }, label = { Text(p.label) })
+                    }
+                }
+            }
+        },
     ) { space ->
-        YouTubePage(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) { waiting = it }
+        Box(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) {
+            // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
+            YouTubePage(page == Page.YOUTUBE, Modifier.fillMaxSize()) { waiting = it }
+            if (page == Page.TITLES) TitlesPage(remote, Modifier.fillMaxSize())
+        }
     }
-    if (picking) TvPicker(ui, remote) { picking = false; if (remote.ui.value.selected == null) waiting = null }
+    if (picking) TvPicker(ui, remote, multi) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
-    if (!picking && link != null && ui.selected != null && ui.askFirst(link)) {
-        PlayChoice(ui.selected!!.name, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
+    if (!picking && link != null && ui.askFirst(link)) {
+        PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
     }
 }
 
@@ -94,7 +132,7 @@ private const val CATCH_VIDEOS = """
     const u = new URL(a.href, location.href);
     if (!/(^|\.)youtube\.com$/.test(u.hostname) || !isVideo(u)) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    glotze.postMessage(u.href);
+    streaming.postMessage(u.href);
   }, true);
   document.addEventListener('play', e => { if (e.target.pause) { e.target.muted = true; e.target.pause(); } }, true);
 })();
@@ -102,7 +140,7 @@ private const val CATCH_VIDEOS = """
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubePage(modifier: Modifier, onVideo: (YouTubeLink) -> Unit) {
+private fun YouTubePage(visible: Boolean, modifier: Modifier, onVideo: (YouTubeLink) -> Unit) {
     val send by rememberUpdatedState(onVideo)
     var canGoBack by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -116,7 +154,7 @@ private fun YouTubePage(modifier: Modifier, onVideo: (YouTubeLink) -> Unit) {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             ) {
-                WebViewCompat.addWebMessageListener(this, "glotze", origins) { _, message, _, mainFrame, _ ->
+                WebViewCompat.addWebMessageListener(this, "streaming", origins) { _, message, _, mainFrame, _ ->
                     if (mainFrame) message.data?.let(YouTubeLink::parse)?.let { send(it) }
                 }
                 WebViewCompat.addDocumentStartJavaScript(this, CATCH_VIDEOS, origins)
@@ -142,6 +180,6 @@ private fun YouTubePage(modifier: Modifier, onVideo: (YouTubeLink) -> Unit) {
         }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
-    BackHandler(canGoBack) { web.goBack() }
-    AndroidView({ web }, modifier)
+    BackHandler(visible && canGoBack) { web.goBack() }
+    AndroidView({ web }, modifier, update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
 }

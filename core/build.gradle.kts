@@ -9,5 +9,5 @@ dependencies {
     testImplementation(json)
     testImplementation(kotlin("test"))
 }
-application { mainClass.set("glotze.core.ProbeKt") }
+application { mainClass.set("betterstreaming.core.ProbeKt") }
 tasks.test { useJUnitPlatform(); testLogging { events("passed", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }

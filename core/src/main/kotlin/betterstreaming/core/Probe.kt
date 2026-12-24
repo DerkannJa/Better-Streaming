@@ -1,4 +1,4 @@
-package glotze.core
+package betterstreaming.core
 
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -7,7 +7,7 @@ import kotlin.concurrent.thread
 fun main(args: Array<String>) {
     require(args.size >= 3) { "Aufruf: <TV-Code> <YouTube-Link> <YouTube-Link>" }
     val links = args.drop(1).map { requireNotNull(YouTubeLink.parse(it)) { "Kein YouTube-Link: $it" } }
-    val client = LoungeClient("Glotze", UUID.randomUUID().toString(), onState = { println("TV meldet: $it") })
+    val client = LoungeClient("Better Streaming", UUID.randomUUID().toString(), onState = { println("TV meldet: $it") })
     // "screen:<Kennung>" überspringt den TV-Code, z. B. mit einer Kennung vom Chromecast.
     val screen = if (args[0].startsWith("screen:")) Screen(args[0].removePrefix("screen:"), "Direkt") else client.pair(args[0])
     println("Gekoppelt mit ${screen.name}")
