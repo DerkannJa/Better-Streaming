@@ -386,4 +386,43 @@ class CoreTest {
         assertEquals(Details(24, 8.1, 12, listOf("Drama"), ""), t.details)
         assertTrue(Episode(3, 1) > Episode(2, 99))
     }
+
+    @Test fun `Tempo, Untertitel und Entfernen`() = FakeLounge().use { tv ->
+        tv.events = FakeLounge.chunk("""[[2,["onPlaybackSpeedChanged",{"playbackSpeed":"1.5"}]],[3,["onSubtitlesTrackChanged",{"videoId":"a","languageCode":"de"}]]]""" + "\n")
+        val c = client(tv)
+        c.setSpeed(9.0); c.setSubtitles("aaaaaaaaaaa", "de"); c.setSubtitles("aaaaaaaaaaa", null); c.remove("bbbbbbbbbbb")
+        assertEquals(listOf("setPlaybackSpeed", "setSubtitlesTrack", "setSubtitlesTrack", "removeVideo"), tv.commands.map { it["req0__sc"] })
+        assertEquals("2.0", tv.commands[0]["req0_playbackSpeed"]); assertEquals("de", tv.commands[1]["req0_languageCode"]); assertFalse("req0_languageCode" in tv.commands[2])
+        c.listen()
+        assertEquals(1.5, c.state.speed); assertEquals("de", c.state.subtitles)
+    }
+
+    @Test fun `Sponsorbloecke nur fuer das eigene Video und nur einmal`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); var asked = ""
+        server.createContext("/") { x ->
+            asked = x.requestURI.path
+            val a = if (asked.startsWith("/api")) """[{"videoID":"fremdesVide","segments":[{"segment":[0,99]}]},{"videoID":"dQw4w9WgXcQ","segments":[{"segment":[60.5,90]},{"segment":[10,20]},{"segment":[30,31]}]}]""" else ""
+            x.sendResponseHeaders(if (a.isEmpty()) 404 else 200, if (a.isEmpty()) -1 else a.length.toLong()); if (a.isNotEmpty()) x.responseBody.use { it.write(a.toByteArray()) }; x.close()
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"; val info = VideoInfo(url, url)
+            val list = info.sponsored("dQw4w9WgXcQ")
+            assertEquals("/api/skipSegments/".length + 4, asked.length)
+            assertEquals(listOf(Segment(10.0, 20.0), Segment(60.5, 90.0)), list)
+            assertEquals(emptyList(), info.sponsored("aaaaaaaaaaa")); assertNull(info.title("aaaaaaaaaaa"))
+            val skip = SponsorSkip()
+            assertNull(skip.target("v", 5.0, list)); assertEquals(20.0, skip.target("v", 10.2, list)); assertNull(skip.target("v", 12.0, list))
+            assertEquals(90.0, skip.target("v", 70.0, list)); assertEquals(20.0, skip.target("w", 11.0, list))
+        } finally { server.stop(0) }
+    }
+
+    @Test fun `Fernbedienung laesst keine Shellzeichen durch`() {
+        val sent = mutableListOf<String>(); var awake = true
+        val keys = FireKeys { sent += it; if (awake) "mWakefulness=Awake" else "mWakefulness=Asleep" }
+        keys.type("Größe 1'; reboot \$(x) `y` | z"); keys.type("日本")
+        assertEquals(listOf("input text 'Grosse%s1%sreboot%sx%sy%s%sz'"), sent)
+        sent.clear(); keys.power(); awake = false; keys.power(); keys.press(FireKeys.Key.OK)
+        assertEquals(listOf("input keyevent 223", "input keyevent 224", "input keyevent 23"), sent.filter { it.startsWith("input") })
+    }
 }

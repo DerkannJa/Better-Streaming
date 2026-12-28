@@ -57,6 +57,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
             Text("Abspielen auf", style = MaterialTheme.typography.titleLarge)
+            if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> FilledTonalButton(open, Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)) { Text("Fernbedienung für ${ui.fireTvs.joinToString(" und ") { it.title }}") } }
             Row(
                 Modifier.fillMaxWidth().toggleable(multi, role = Role.Switch) { on ->
                     multi = on
@@ -256,8 +257,8 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
                 ) {
                     AsyncImage("https://i.ytimg.com/vi/$video/mqdefault.jpg", null, Modifier.fillMaxHeight().aspectRatio(16f / 9), contentScale = ContentScale.Crop)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(ui.names, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        if (p.duration > 0) Text("${clock(position)} / ${clock(p.duration)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ui.title ?: ui.names, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        if (p.duration > 0) Text("${clock(position)} / ${clock(p.duration)}" + if (ui.title != null) ", ${ui.names}" else "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(if (open) Icons.Default.ExpandMore else Icons.Default.ExpandLess, null, Modifier.padding(end = if (open) 16.dp else 0.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -278,6 +279,7 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
                 IconButton({ remote.jump(10.0) }) { Icon(Icons.Default.Forward10, "10 Sekunden vor") }
                 IconButton(remote::next) { Icon(Icons.Default.SkipNext, "Nächstes Video") }
             }
+            MoreControls(ui, remote)
         }
     }
 }

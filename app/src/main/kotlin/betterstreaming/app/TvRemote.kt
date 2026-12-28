@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.SystemClock
 import android.util.Log
 import betterstreaming.core.*
 import dadb.AdbKeyPair
@@ -31,6 +32,7 @@ class StreamingApp : Application() {
     override fun onCreate() {
         super.onCreate()
         remote = TvRemote(this)
+        Watch(this, remote)
         if (!BuildConfig.DEBUG) { Updates.schedule(this); Watchlist.schedule(this) }
     }
 }
@@ -80,6 +82,12 @@ enum class PlayMode { NOW, NEXT, LAST }
 /** Hinweis für den Nutzer; [phoneUrl] bietet an, stattdessen am Handy zu öffnen. */
 data class Notice(val text: String, val phoneUrl: String? = null)
 
+/** Vorgemerktes oder zuletzt gesehenes Video. */
+data class Video(val id: String, val position: Double = 0.0)
+
+/** Einschlaftimer: [at] nach SystemClock.elapsedRealtime, null = am Ende des laufenden Videos [video]. */
+data class Sleep(val at: Long?, val video: String? = null)
+
 data class RemoteUi(
     val tvs: List<Tv> = emptyList(),
     /** Gewählte Geräte. Das erste gibt bei Multishare den Takt vor. */
@@ -90,7 +98,16 @@ data class RemoteUi(
     val searching: Boolean = false,
     val opening: Boolean = false,
     val notice: Notice? = null,
+    /** Was über diese App vorgemerkt wurde. Der Fernseher selbst verrät seine Warteschlange nicht. */
+    val queue: List<Video> = emptyList(),
+    val last: Video? = null,
+    val titles: Map<String, String> = emptyMap(),
+    val sleep: Sleep? = null,
+    val skipSponsors: Boolean = true,
 ) {
+    val playing: Boolean get() = player.videoId != null && player.status in setOf(PlayerState.Status.PLAYING, PlayerState.Status.PAUSED, PlayerState.Status.BUFFERING, PlayerState.Status.AD)
+    val title: String? get() = player.videoId?.let { titles[it] }
+    val fireTvs: List<Tv> get() = selected.filter { it.kind == Tv.Kind.DIAL && it.type == "Fire TV" }
     /** Angezeigt wird das erste gewählte Gerät, auf dem etwas läuft. */
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
@@ -166,6 +183,9 @@ class TvRemote(private val app: Context) {
         val names = state.value.names
         onAll(if (mode == PlayMode.NOW) "Spielt auf $names" else "In der Warteschlange auf $names", {
             // Geräte laden unterschiedlich schnell; danach einmal auf dieselbe Stelle bringen.
+            link.videoId?.let { id ->
+                setQueue { q -> when (mode) { PlayMode.NOW -> emptyList(); PlayMode.NEXT -> listOf(Video(id)) + (q - Video(id)); PlayMode.LAST -> (q - Video(id)) + Video(id) } }
+            }
             if (mode == PlayMode.NOW && active().size > 1) work.schedule({ align() }, 8, TimeUnit.SECONDS)
             done()
         }) { play(link, mode, it) }
@@ -188,6 +208,94 @@ class TvRemote(private val app: Context) {
         val paused = state.value.player.status == PlayerState.Status.PAUSED
         onAll { control(it) { if (paused) resume() else pause() } }
     }
+    fun pause() = onAll { control(it) { pause() } }
+    fun resume() = onAll { control(it) { resume() } }
+    fun setSpeed(speed: Double) = onAll { control(it) { setSpeed(speed) } }
+    fun setSubtitles(language: String?) { active().forEach { l -> l.state.player.videoId?.let { id -> l.control(::report) { setSubtitles(id, language) } } } }
+    private fun report(problem: Exception?) { if (problem != null) notify("Fernseher nicht erreichbar") }
+
+    // --- Warteschlange, Timer, zuletzt gesehen ---
+
+    private fun setQueue(change: (List<Video>) -> List<Video>) {
+        state.update { it.copy(queue = change(it.queue)) }
+        prefs.edit().putString("queue", JSONArray(state.value.queue.map { it.id }).toString()).apply()
+    }
+
+    fun unqueue(id: String) {
+        setQueue { q -> q.filter { it.id != id } }
+        onAll { control(it) { remove(id) } }
+    }
+
+    /** Der Fernseher kennt nur Entfernen und Anhängen: alles Vorgemerkte raus und in neuer Reihenfolge wieder an. */
+    fun moveUp(id: String) {
+        val old = state.value.queue
+        val at = old.indexOfFirst { it.id == id }
+        if (at < 1) return
+        val new = old.toMutableList().apply { add(at - 1, removeAt(at)) }
+        setQueue { new }
+        // Was davor steht, bleibt unberührt.
+        onAll { control(it) { new.drop(at - 1).run { forEach { v -> remove(v.id) }; forEach { v -> enqueue(v.id) } } } }
+    }
+
+    internal fun started(id: String) {
+        val at = state.value.queue.indexOfFirst { it.id == id }
+        if (at >= 0) setQueue { it.drop(at + 1) }
+    }
+
+    fun sleepIn(minutes: Int) = state.update { it.copy(sleep = Sleep(SystemClock.elapsedRealtime() + minutes * 60_000L)) }
+    fun sleepAfterVideo() = state.update { it.copy(sleep = Sleep(null, it.player.videoId)) }
+    fun stayAwake() = state.update { it.copy(sleep = null) }
+
+    fun skipSponsors(on: Boolean) {
+        state.update { it.copy(skipSponsors = on) }
+        prefs.edit().putBoolean("sponsors", on).apply()
+    }
+
+    internal fun named(id: String, title: String) = state.update { it.copy(titles = it.titles + (id to title)) }
+
+    internal fun seen(video: Video) {
+        if (video == state.value.last) return
+        state.update { it.copy(last = video) }
+        prefs.edit().putString("last", video.id).putFloat("lastAt", video.position.toFloat()).apply()
+    }
+
+    fun playLast(done: () -> Unit = {}) {
+        val last = state.value.last ?: return done()
+        play(YouTubeLink(last.id, null, last.position.toInt()), done = done)
+    }
+
+    /** Für Kachel und Widget: Die App lief vielleicht gar nicht, deshalb erst verbinden. */
+    fun toggleFromOutside(orLast: Boolean, done: (String?) -> Unit) = resumeQuietly {
+        val end = { done(state.value.notice?.text.takeIf { state.value.player.videoId == null }) }
+        when {
+            state.value.selected.isEmpty() -> done("Erst in der App einen Fernseher wählen")
+            state.value.playing -> { val paused = state.value.player.status == PlayerState.Status.PAUSED; onAll(done = end) { control(it) { if (paused) resume() else pause() } } }
+            orLast && state.value.last != null -> playLast(end)
+            else -> done("Am Fernseher läuft gerade nichts")
+        }
+    }
+
+    internal fun activeLinks(): List<TvLink> = active()
+
+    // --- Fernbedienung für den Fire TV ---
+
+    private val keys = Executors.newSingleThreadExecutor()
+    private var line: Pair<String, Dadb>? = null
+
+    /** Die Leitung bleibt zwischen zwei Tasten offen, sonst reagiert der Fire TV träge. */
+    fun fireKey(tv: Tv, action: FireKeys.() -> Unit) = keys.execute {
+        try {
+            if (line?.first != tv.host) { closeLine(); line = tv.host to Dadb.create(tv.host, 5555, adbKey(), 3_000, 45_000) }
+            FireKeys { line!!.second.shell(it).allOutput }.action()
+        } catch (e: Exception) {
+            Log.w("BetterStreaming", "Fernbedienung ${tv.title}", e)
+            closeLine()
+            notify("${tv.title} nimmt keine Tasten an. Dort muss ADB-Debugging eingeschaltet und dieses Handy einmal bestätigt sein.")
+        }
+    }
+    fun fireDone() = keys.execute(::closeLine)
+    private fun closeLine() { runCatching { line?.second?.close() }; line = null }
+
     fun next() = onAll { control(it) { next() } }
     fun previous() = onAll { control(it) { previous() } }
     fun seekTo(seconds: Double) = onAll { control(it) { seekTo(seconds) } }
@@ -376,7 +484,12 @@ class TvRemote(private val app: Context) {
         val tvs = (0 until list.length()).map { list.getJSONObject(it) }
             .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s"), it.optString("t", "Smart-TV"), it.optString("i"), it.optString("l")) }
         val keys = JSONArray(prefs.getString("selected", "[]"))
-        RemoteUi(tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } }).withoutDoubles()
+        val queue = JSONArray(prefs.getString("queue", "[]"))
+        RemoteUi(
+            tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } },
+            queue = (0 until queue.length()).map { Video(queue.getString(it)) }, skipSponsors = prefs.getBoolean("sponsors", true),
+            last = prefs.getString("last", null)?.let { Video(it, prefs.getFloat("lastAt", 0f).toDouble()) },
+        ).withoutDoubles()
     }.getOrDefault(RemoteUi())
 
     @Synchronized

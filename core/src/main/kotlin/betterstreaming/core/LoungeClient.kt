@@ -16,6 +16,9 @@ data class PlayerState(
     val position: Double = 0.0,
     val duration: Double = 0.0,
     val volume: Int? = null,
+    val speed: Double = 1.0,
+    /** Sprachkürzel der Untertitel, null = aus. */
+    val subtitles: String? = null,
 ) {
     enum class Status { UNKNOWN, STOPPED, PLAYING, PAUSED, BUFFERING, AD }
 }
@@ -164,6 +167,10 @@ class LoungeClient(
     fun previous() = command("previous")
     fun seekTo(seconds: Double) = command("seekTo", mapOf("newTime" to maxOf(seconds, 0.0)))
     fun setVolume(percent: Int) = command("setVolume", mapOf("volume" to percent.coerceIn(0, 100)))
+    fun remove(videoId: String) = command("removeVideo", mapOf("videoId" to videoId))
+    fun setSpeed(speed: Double) = command("setPlaybackSpeed", mapOf("playbackSpeed" to speed.coerceIn(0.25, 2.0)))
+    /** Null schaltet sie aus. Gibt es die Sprache im Video nicht, bleibt der Fernseher bei „aus“. */
+    fun setSubtitles(videoId: String, language: String?) = command("setSubtitlesTrack", mapOf("videoId" to videoId) + if (language != null) mapOf("languageCode" to language) else emptyMap())
     fun skipAd() = command("skipAd")
 
     @Synchronized
@@ -255,6 +262,8 @@ class LoungeClient(
                 "onVolumeChanged" -> data?.let {
                     publish(source, state.copy(volume = it.optString("volume").toDoubleOrNull()?.toInt()))
                 }
+                "onPlaybackSpeedChanged" -> data?.optString("playbackSpeed")?.toDoubleOrNull()?.takeIf { it > 0 }?.let { publish(source, state.copy(speed = it)) }
+                "onSubtitlesTrackChanged" -> data?.let { publish(source, state.copy(subtitles = it.optString("languageCode").ifEmpty { null })) }
                 "loungeScreenDisconnected" -> forget(source)
             }
         }

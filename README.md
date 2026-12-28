@@ -3,13 +3,17 @@
 Android-App: eine Oberfläche für alle Streamingdienste, mit YouTube-Steuerung wie früher.
 Fernseher einmal wählen, danach geht jedes Video dorthin. Auf dem Handy spielt nie etwas ersatzweise ab.
 
-Ziele: Fire TV und Chromecast.
+Ziele: Fire TV, Chromecast und LG.
 
 ## Stand 0.3
 - YouTube: Seite in der App und Teilen-Ziel, Warteschlange, Steuerung. Läuft über das inoffizielle Lounge-Protokoll.
 - Multishare: dasselbe Video auf mehreren Geräten, einmaliger Abgleich der Stelle kurz nach dem Start. „Dieses Handy“ folgt dem Fernseher laufend (YouTube-Einbettung).
-- Filme & Serien: eine Suche über Crunchyroll, Netflix, Disney+, Twitch und MagentaTV (inoffizielle JustWatch-Schnittstelle). Öffnet am Fire TV per ADB; am Handy nur nach ausdrücklichem Tipp. Fehlt ein Titel bei den eigenen Diensten, stehen dort die anderen Anbieter mit Preisen, der günstigste zuerst.
-- Für später: gemerkte Titel werden alle zwölf Stunden und beim Öffnen der Seite geprüft; taucht einer neu bei einem eigenen Dienst auf, kommt eine Meldung. Die Liste liegt nur auf dem Handy.
+- Filme & Serien: eine Suche über Crunchyroll, Netflix, Disney+, Twitch und MagentaTV (inoffizielle JustWatch-Schnittstelle), dazu Neues, Beliebtes und „Was schauen wir?“ nur aus den eigenen Diensten. Öffnet am Fire TV per ADB, am LG über webOS; am Handy nur nach ausdrücklichem Tipp. Fehlt ein Titel, stehen dort die anderen Anbieter mit Preisen, der günstigste zuerst.
+- Für später: gemerkte Titel werden alle zwölf Stunden und beim Öffnen der Seite geprüft. Meldung, wenn ein Titel bei einem eigenen Dienst auftaucht, dort in höchstens 14 Tagen endet, eine neue Folge hat oder den Wunschpreis erreicht. Folgen- und Enddaten kommen von JustWatch und fehlen dort teils oder kommen spät. Die Android-Sicherung enthält nur diese Liste.
+- Teilen: Links aus YouTube und den fünf Diensten.
+- Steuerung bei YouTube: Sperrbildschirm mit Lautstärke, Warteschlange (nur was über die App vorgemerkt wurde), Tempo, Untertitel, Einschlaftimer, Sponsorblöcke (SponsorBlock, gefragt wird nur mit dem Anfang der Prüfsumme).
+- Fernbedienung für den Fire TV per ADB, Widget und zwei Schnellkacheln.
+- Am Gerät noch ungeprüft: LG-Start, Fire-TV-Fernbedienung, Sperrbildschirm, Widget, Kacheln, Tempo, Untertitel, Warteschlange ändern, Sponsorblöcke.
 - Konto am Chromecast: Ein Chromecast hat kein eigenes YouTube-Konto. Für ihn schickt die App die Anmeldung aus ihrer YouTube-Seite mit, nur an www.youtube.com, damit Premium gilt. Fire TV und Smart-TVs nutzen das dort angemeldete Konto. Bestätigt YouTube das Konto nicht, startet dort nichts; einen Rückfall ohne Konto gibt es bewusst nicht.
 - Praxistest bestanden: Fire TV Stick (nach einmaliger Kopplung per TV-Code), Chromecast, Multishare. Mehrere Videos am Chromecast mit Premium-Konto liefen ohne Werbung. Offen: Filme & Serien per ADB, Rückfrage beim Update.
 - Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sucht beim Öffnen, beim Runterziehen, alle sechs Stunden und beim Verlassen. Sie fragt, ob sie sofort aktualisieren soll; sonst installiert sie, sobald sie nicht mehr offen ist. Von Hand: Cast-Symbol, „Nach Updates suchen“. Verlangt Android eine Bestätigung, kommt eine Meldung.
@@ -20,7 +24,7 @@ Reihenfolge: Crunchyroll, Netflix, danach Disney+, Twitch, MagentaTV. Nichts dav
 2. Fire TV: prüfen, ob die TV-App Folge, Position und Pause meldet (`dumpsys media_session`). Davon hängen Steuerung und Multishare ab.
 3. Auswahl am Handy: Webseite des Dienstes in der App mit eigener Anmeldung und „Weiterschauen“; ein Tipp auf die Folge schickt sie ans Gerät.
 4. Chromecast: je Dienst klären, ob sich eine Folge von außen starten lässt. Jeder Dienst hat dort einen eigenen Empfänger mit eigener Anmeldung; der YouTube-Weg ist nicht übertragbar.
-5. LG webOS: prüfen, ob sich die TV-Apps mit einer Folge starten lassen.
+5. LG webOS: einmal am Fernseher koppeln und je Dienst prüfen, ob der Titel oder nur die App startet.
 6. Multishare: mehrere Fernseher, danach das Handy über die Original-App. Grenze ist die Zahl gleichzeitiger Streams im Tarif.
 
 ## Signatur

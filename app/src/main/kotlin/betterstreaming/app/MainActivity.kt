@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,13 +49,14 @@ import kotlinx.coroutines.flow.map
 class MainActivity : ComponentActivity() {
     private val remote get() = (application as StreamingApp).remote
     private var page by mutableStateOf(Page.YOUTUBE)
+    private var pick by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
         if (savedInstanceState == null) openList(intent)
-        setContent { StreamingTheme { Main(remote, page) { page = it } } }
+        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }) { page = it } } }
         if (!BuildConfig.DEBUG && savedInstanceState == null) {
             Updates.news(this)?.let(remote::report)
             installIfAsked(intent)
@@ -72,8 +74,11 @@ class MainActivity : ComponentActivity() {
         outState.putString("page", page.name)
     }
 
-    /** Kommt von der Meldung „ist jetzt verfügbar“. */
-    private fun openList(intent: Intent) { if (intent.action == Watchlist.OPEN) page = Page.TITLES }
+    /** Kommt von Meldungen, Widget und Schnellkachel. */
+    private fun openList(intent: Intent) {
+        if (intent.action == Watchlist.OPEN) page = Page.TITLES
+        if (intent.action == PICK) pick = true
+    }
 
     /** Kommt von der Meldung „Update ist bereit“. */
     private fun installIfAsked(intent: Intent) {
@@ -111,6 +116,8 @@ class MainActivity : ComponentActivity() {
         keyCode == KeyEvent.KEYCODE_VOLUME_DOWN -> -5
         else -> null
     }
+
+    companion object { const val PICK = "betterstreaming.PICK" }
 }
 
 private enum class Page(val label: String, val icon: ImageVector) {
@@ -118,11 +125,10 @@ private enum class Page(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
+private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
-    var picking by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
     LaunchedEffect(Unit) {
@@ -137,7 +143,7 @@ private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
         val link = waiting ?: return@LaunchedEffect
         if (picking) return@LaunchedEffect
         val now = remote.ui.value
-        if (now.selected.isEmpty()) picking = true
+        if (now.selected.isEmpty()) onPicking(true)
         else if (!now.askFirst(link)) { remote.play(link); waiting = null }
     }
     val phonePlays = ui.withPhone && ui.player.videoId != null
@@ -165,14 +171,19 @@ private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
                 YouTubePage(page == Page.YOUTUBE && !fullscreen, search, Modifier.fillMaxSize(), { cast = it }, remote::accountSeen) { waiting = it }
                 // Sitzt in YouTubes Kopfzeile neben deren Knöpfen.
                 if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
-                    CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { picking = true }
+                    CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { onPicking(true) }
                 }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize(), { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) { CastButton(ui) { picking = true } }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize(), { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
+                    Row {
+                        if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
+                        CastButton(ui) { onPicking(true) }
+                    }
+                }
             }
         }
     }
     if (!BuildConfig.DEBUG) { AllowUpdates(); AskUpdate() }
-    if (picking) TvPicker(ui, remote) { picking = false; if (remote.ui.value.selected.isEmpty()) waiting = null }
+    if (picking) TvPicker(ui, remote) { onPicking(false); if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })

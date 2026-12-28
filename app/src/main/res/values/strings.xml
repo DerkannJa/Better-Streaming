@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_button">Pause oder weiter</string>
+    <string name="widget_text">Pause, zuletzt gesehen und Fernseher wählen</string>
+</resources>

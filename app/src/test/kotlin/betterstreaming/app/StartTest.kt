@@ -266,4 +266,55 @@ class StartTest {
         val share = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://www.netflix.com/title/81234")
         ActivityScenario.launch<ShareActivity>(share).use { compose.onNodeWithText("Abspielen auf").assertExists() }
     }
+
+    private val v = "dQw4w9WgXcQ"
+    private fun running(status: PlayerState.Status, at: Double = 10.0, speed: Double = 1.0) = LinkState(PlayerState(v, status, at, 100.0, 40, speed), android.os.SystemClock.elapsedRealtime())
+
+    @Test fun `Stelle beruecksichtigt Tempo und faengt nach dem Ende vorn an`() {
+        val playing = running(PlayerState.Status.PLAYING, speed = 2.0)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10))
+        assertEquals(30.0, playing.positionNow(), 0.5)
+        assertEquals(Video(v, 50.0), Watch.resumeAt(v, running(PlayerState.Status.PAUSED, 50.0)))
+        assertEquals(Video(v, 0.0), Watch.resumeAt(v, running(PlayerState.Status.PAUSED, 97.0)))
+    }
+
+    @Test fun `Sperrbildschirm und Widget starten`() {
+        val service = org.robolectric.Robolectric.buildService(PlayerService::class.java, Intent(app, PlayerService::class.java)).create().startCommand(0, 1)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNotNull(shadowOf(service.get()).lastForegroundNotification)
+        assertTrue(PlayerService.running)
+        service.destroy()
+        assertFalse(PlayerService.running)
+        val view = TvWidget.view(app).apply(app, android.widget.FrameLayout(app))
+        assertEquals("Fernseher wählen", view.findViewById<android.widget.TextView>(R.id.tv).text.toString())
+    }
+
+    @Test fun `Steuerung zeigt Warteschlange und Fernbedienung`() {
+        val stick = Tv("Stick", Tv.Kind.DIAL, "http://10.0.0.9:8009/apps/YouTube", type = "Fire TV")
+        val ui = RemoteUi(selected = listOf(stick), links = mapOf(stick.key to running(PlayerState.Status.PLAYING)), queue = listOf(Video("aaaaaaaaaaa"), Video("bbbbbbbbbbb")), titles = mapOf("bbbbbbbbbbb" to "Zweites"))
+        val remote = (app as StreamingApp).remote
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { MoreControls(ui, remote) } } }
+            compose.onNodeWithText("Warteschlange: 2").performClick()
+            compose.onNodeWithContentDescription("Zweites nach oben").assertExists()
+            compose.onNodeWithContentDescription("Video 1 nach oben").assertDoesNotExist()
+        }
+        val pressed = mutableListOf<String>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { FireRemote(listOf(stick), { _, action -> betterstreaming.core.FireKeys { c -> pressed += c; "" }.action() }) {} } } }
+            compose.onNodeWithContentDescription("Hoch").performClick(); compose.onNodeWithText("OK").performClick()
+            compose.waitForIdle()
+            assertEquals(listOf("input keyevent 19", "input keyevent 23"), pressed)
+        }
+    }
+
+    @Test fun `Warteschlange ueberlebt den Neustart`() {
+        app.getSharedPreferences("streaming", Context.MODE_PRIVATE).edit().putString("queue", """["aaaaaaaaaaa","bbbbbbbbbbb","ccccccccccc"]""").putString("last", v).putFloat("lastAt", 12f).commit()
+        val remote = TvRemote(app)
+        assertEquals(Video(v, 12.0), remote.ui.value.last)
+        remote.moveUp("ccccccccccc")
+        assertEquals(listOf("aaaaaaaaaaa", "ccccccccccc", "bbbbbbbbbbb"), TvRemote(app).ui.value.queue.map { it.id })
+        remote.started("ccccccccccc")
+        assertEquals(listOf("bbbbbbbbbbb"), TvRemote(app).ui.value.queue.map { it.id })
+    }
 }

@@ -10,7 +10,7 @@ import kotlin.concurrent.thread
 /** [positionAt]: Zeitpunkt, zu dem die Position galt; der Fernseher meldet sie nur bei Änderungen. */
 data class LinkState(val player: PlayerState = PlayerState(), val positionAt: Long = 0, val busy: Boolean = false, val signedIn: Boolean = false) {
     fun positionNow(): Double {
-        val passed = if (player.status == PlayerState.Status.PLAYING) (SystemClock.elapsedRealtime() - positionAt) / 1000.0 else 0.0
+        val passed = if (player.status == PlayerState.Status.PLAYING) (SystemClock.elapsedRealtime() - positionAt) / 1000.0 * player.speed else 0.0
         return (player.position + passed).coerceIn(0.0, maxOf(player.duration, player.position))
     }
 }
@@ -32,10 +32,18 @@ class TvLink(
     // Fire TV und Smart-TVs spielen mit ihrem eigenen Konto. Nur ein Chromecast hat keins und braucht deins.
     private val client: LoungeClient = LoungeClient("Better Streaming", deviceId, account = account.takeIf { tv.kind == Tv.Kind.CAST }, onState = { p -> show(p) })
 
+    private var reported = PlayerState()
+
     private fun show(p: PlayerState) {
         change { old ->
-            val same = old.player.copy(volume = p.volume) == p
-            old.copy(player = p, positionAt = if (same) old.positionAt else SystemClock.elapsedRealtime(), signedIn = client.signedIn)
+            // Lautstärke, Tempo und Untertitel kommen ohne neue Stelle; die alte läuft dann weiter.
+            val same = reported.copy(volume = p.volume, speed = p.speed, subtitles = p.subtitles) == p
+            reported = p
+            when {
+                !same -> LinkState(p, SystemClock.elapsedRealtime(), old.busy, client.signedIn)
+                old.player.speed != p.speed -> LinkState(p.copy(position = old.positionNow()), SystemClock.elapsedRealtime(), old.busy, client.signedIn)
+                else -> old.copy(player = old.player.copy(volume = p.volume, subtitles = p.subtitles), signedIn = client.signedIn)
+            }
         }
     }
 
@@ -48,7 +56,7 @@ class TvLink(
                     Log.i(TAG, "Meldungen von ${tv.title} unterbrochen: $e")
                     2_000L
                 }
-                if (!client.connected) change { it.copy(player = PlayerState(), signedIn = false) }
+                if (!client.connected) change { reported = PlayerState(); it.copy(player = PlayerState(), signedIn = false) }
                 if (pause > 0) Thread.sleep(pause)
             }
         }
