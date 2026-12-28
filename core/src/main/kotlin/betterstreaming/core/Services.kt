@@ -2,6 +2,7 @@ package betterstreaming.core
 
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** [catalog]: Namen bei JustWatch. [packages]: Teile des App-Namens am Fernseher, in Suchreihenfolge. */
@@ -13,12 +14,34 @@ enum class Service(val label: String, val home: String, internal val catalog: Se
     MAGENTA("MagentaTV", "https://web.magentatv.de/", setOf("entertaintv", "magentatvplus"), listOf("magentatv", "magenta")),
 }
 
-data class Title(val name: String, val year: Int?, val series: Boolean, val poster: String?, val offers: Map<Service, String>)
+/** Angebot außerhalb der eigenen Dienste. [price]: Euro, bei [Kind.SUBSCRIPTION] je Monat, null wenn unbekannt. */
+data class Elsewhere(val kind: Kind, val provider: String, val price: Double?, val url: String) {
+    /** Amazon-Channels kosten zusätzlich zu Prime; ihr Preis allein täuscht. */
+    val needsPrime get() = kind == Kind.SUBSCRIPTION && provider.contains("Amazon Channel", ignoreCase = true)
+
+    enum class Kind(val label: String) { FREE("Kostenlos"), RENT("Leihen"), BUY("Kaufen"), DISC("DVD/Blu-ray"), SUBSCRIPTION("Abo"), CINEMA("Kino") }
+}
+
+/** [offers]: in den eigenen Diensten enthalten. [elsewhere]: alles andere, je Art der günstigste Preis zuerst. */
+data class Title(
+    val id: String, val name: String, val year: Int?, val series: Boolean, val poster: String?,
+    val offers: Map<Service, String>, val elsewhere: List<Elsewhere> = emptyList(),
+) {
+    /** Der billigste Weg, den Titel zu sehen, wenn ihn kein eigener Dienst hat. */
+    val cheapest: Elsewhere? get() = elsewhere.firstOrNull { it.kind == Elsewhere.Kind.FREE } ?: elsewhere.filter { it.price != null && !it.needsPrime }.minByOrNull { it.price!! }
+}
 
 /** Sucht Filme und Serien über alle Dienste. Inoffizielle JustWatch-Schnittstelle. */
 class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/graphql") {
-    fun search(text: String): List<Title> {
-        val body = JSONObject().put("query", QUERY).put("variables", JSONObject().put("s", text)).toString()
+    fun search(text: String): List<Title> = parse(ask(SEARCH, JSONObject().put("s", text)))
+
+    /** Aktueller Stand gemerkter Titel. Was nicht sicher beantwortet wurde, fehlt im Ergebnis. */
+    fun lookup(ids: List<String>): List<Title> = ids.chunked(40).flatMap { part ->
+        parseLookup(ask(LOOKUP, JSONObject().put("ids", JSONArray(part))))
+    }
+
+    private fun ask(query: String, variables: JSONObject): String {
+        val body = JSONObject().put("query", query).put("variables", variables).toString()
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
@@ -28,42 +51,79 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write(body.toByteArray()) }
             if (connection.responseCode != 200) throw LoungeException("Suche antwortet mit ${connection.responseCode}")
-            return parse(connection.inputStream.reader().use { it.readText() })
+            return connection.inputStream.reader().use { it.readText() }
         } finally { connection.disconnect() }
     }
 
     internal fun parse(answer: String): List<Title> {
         val edges = JSONObject(answer).optJSONObject("data")?.optJSONObject("popularTitles")?.optJSONArray("edges")
             ?: throw LoungeException("Suche liefert keine lesbare Antwort")
-        return (0 until edges.length()).mapNotNull { i ->
-            val node = edges.getJSONObject(i).getJSONObject("node")
-            val content = node.getJSONObject("content")
-            val offers = node.optJSONArray("offers")
-            val found = (0 until (offers?.length() ?: 0)).map { offers!!.getJSONObject(it) }
-                .filter { it.optString("monetizationType") in INCLUDED }
-                .mapNotNull { offer ->
-                    val source = offer.getJSONObject("package").getString("technicalName")
-                    Service.entries.firstOrNull { source in it.catalog }?.let { it to offer.optString("standardWebURL") }
-                }
-                .filter { it.second.startsWith("https://") }
-                .distinctBy { it.first }.sortedBy { it.first }.toMap()
-            if (found.isEmpty()) return@mapNotNull null
-            Title(
-                content.getString("title"), content.optInt("originalReleaseYear").takeIf { it > 0 },
-                node.optString("objectType") == "SHOW",
-                content.optString("posterUrl").takeIf { it.startsWith("/") }
-                    ?.let { "https://images.justwatch.com" + it.replace("{profile}", "s166").replace("{format}", "jpg") },
-                found,
-            )
+        return (0 until edges.length()).mapNotNull { title(edges.getJSONObject(it).getJSONObject("node")) }
+    }
+
+    internal fun parseLookup(answer: String): List<Title> {
+        val nodes = JSONObject(answer).optJSONObject("data")?.optJSONArray("nodes")
+            ?: throw LoungeException("Suche liefert keine lesbare Antwort")
+        return (0 until nodes.length()).mapNotNull { i -> nodes.optJSONObject(i)?.let(::title) }
+    }
+
+    /** Null bei unvollständiger Antwort: „unbekannt“ darf nie als „nicht verfügbar“ gelten. */
+    private fun title(node: JSONObject): Title? {
+        val content = node.optJSONObject("content") ?: return null
+        val list = node.optJSONArray("offers") ?: return null
+        val offers = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.optString("standardWebURL").startsWith("https://") }
+        fun own(offer: JSONObject) = offer.getJSONObject("package").getString("technicalName")
+            .takeIf { offer.optString("monetizationType") in INCLUDED }?.let { name -> Service.entries.firstOrNull { name in it.catalog } }
+        val elsewhere = offers.filter { own(it) == null }.mapNotNull(::elsewhere)
+            .sortedWith(compareBy<Elsewhere> { it.kind }.thenBy { it.price ?: Double.MAX_VALUE }.thenBy { it.provider })
+            .distinctBy { it.kind to it.provider }
+        return Title(
+            node.getString("id"), content.getString("title"), content.optInt("originalReleaseYear").takeIf { it > 0 },
+            node.optString("objectType") == "SHOW",
+            content.optString("posterUrl").takeIf { it.startsWith("/") }
+                ?.let { "https://images.justwatch.com" + it.replace("{profile}", "s166").replace("{format}", "jpg") },
+            offers.mapNotNull { o -> own(o)?.let { it to o.getString("standardWebURL") } }.distinctBy { it.first }.sortedBy { it.first }.toMap(),
+            elsewhere,
+        )
+    }
+
+    private fun elsewhere(offer: JSONObject): Elsewhere? {
+        val source = offer.getJSONObject("package")
+        val disc = offer.optString("presentationType").let { it == "DVD" || it.startsWith("BLURAY") }
+        val kind = when (offer.optString("monetizationType")) {
+            "FREE", "ADS" -> Elsewhere.Kind.FREE
+            "FLATRATE" -> Elsewhere.Kind.SUBSCRIPTION
+            "RENT" -> if (disc) Elsewhere.Kind.DISC else Elsewhere.Kind.RENT
+            "BUY" -> if (disc) Elsewhere.Kind.DISC else Elsewhere.Kind.BUY
+            "CINEMA" -> Elsewhere.Kind.CINEMA
+            else -> return null
         }
+        val price = when (kind) {
+            Elsewhere.Kind.FREE, Elsewhere.Kind.CINEMA -> null
+            Elsewhere.Kind.SUBSCRIPTION -> monthly(source)
+            else -> price(offer)
+        }
+        val name = source.optString("clearName").trim().ifEmpty { source.getString("technicalName") }
+        val rented = kind == Elsewhere.Kind.DISC && offer.optString("monetizationType") == "RENT"
+        return Elsewhere(kind, if (rented) "$name (Verleih per Post)" else name, price, offer.getString("standardWebURL"))
+    }
+
+    private fun price(from: JSONObject) = from.optDouble("retailPriceValue").takeIf { it > 0 && from.optString("currency", "EUR") == "EUR" }
+
+    /** Günstigster normaler Monatspreis; Probezeiten und Jahresabos zählen nicht. */
+    private fun monthly(source: JSONObject): Double? {
+        val plans = source.optJSONArray("planOffers") ?: return null
+        return (0 until plans.length()).map { plans.getJSONObject(it) }
+            .filter { !it.optBoolean("isTrial") && it.optInt("durationDays") in 28..31 }.mapNotNull(::price).minOrNull()
     }
 
     private companion object {
-        /** Kauf und Leihe zeigen wir nicht. */
         val INCLUDED = setOf("FLATRATE", "FREE", "ADS")
-        const val QUERY = "query(\$s:String!){popularTitles(country:DE,first:20,filter:{searchQuery:\$s}){edges{node{objectType " +
-            "content(country:DE,language:\"de\"){title originalReleaseYear posterUrl} " +
-            "offers(country:DE,platform:WEB){monetizationType standardWebURL package{technicalName}}}}}}"
+        const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl} " +
+            "offers(country:DE,platform:WEB){monetizationType presentationType retailPriceValue currency standardWebURL " +
+            "package{technicalName clearName planOffers(country:DE,platform:WEB){retailPriceValue durationDays isTrial}}}}"
+        const val SEARCH = "query(\$s:String!){popularTitles(country:DE,first:20,filter:{searchQuery:\$s}){edges{node{...F}}}}$FIELDS"
+        const val LOOKUP = "query(\$ids:[ID!]!){nodes(ids:\$ids){...F}}$FIELDS"
     }
 }
 

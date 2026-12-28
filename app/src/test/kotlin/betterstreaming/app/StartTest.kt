@@ -11,7 +11,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import betterstreaming.core.Elsewhere
 import betterstreaming.core.PlayerState
+import betterstreaming.core.Service
+import betterstreaming.core.Title
 import betterstreaming.core.YouTubeLink
 import org.junit.Assert.*
 import org.junit.Rule
@@ -171,6 +174,53 @@ class StartTest {
             compose.onNodeWithText("Aktualisieren").performClick()
             compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
             compose.runOnIdle { assertEquals(1, pressed) }
+        }
+    }
+
+    private fun title(id: String, vararg own: Service, elsewhere: List<Elsewhere> = emptyList()) =
+        Title(id, "Titel $id", 2024, false, null, own.associateWith { "https://x/$id" }, elsewhere)
+
+    @Test fun `Merkliste meldet jeden neuen Titel genau einmal und ueberlebt einen Neustart`() {
+        val application = app as android.app.Application
+        shadowOf(application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val notes = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        var answer = listOf(title("a"), title("b", Service.NETFLIX))
+        Watchlist(app).apply { toggle(title("a")); toggle(title("b", Service.NETFLIX)); toggle(title("c")); toggle(title("d")); toggle(title("d")) }
+        fun list() = Watchlist(app) { ids -> assertEquals(listOf("c", "b", "a"), ids); answer }
+
+        list().check() // b war schon beim Merken dabei
+        assertEquals(0, notes.size())
+        answer = listOf(title("a", Service.CRUNCHYROLL, Service.NETFLIX))
+        list().check(); list().check()
+        val note = notes.allNotifications.single()
+        assertEquals("Titel a ist jetzt verfügbar", note.extras.getString("android.title"))
+        assertTrue("Crunchyroll und Netflix" in note.extras.getString("android.text")!!)
+        assertEquals(Watchlist.OPEN, shadowOf(note.contentIntent).savedIntent.action)
+        assertEquals(listOf(false, false, true), Watchlist(app).items.value.map { it.arrived })
+        answer = listOf(title("a")); list().check()
+        assertFalse(Watchlist(app).items.value.last().arrived)
+    }
+
+    @Test fun `Titel ausserhalb der eigenen Dienste zeigt den guenstigsten Anbieter`() {
+        val t = title("x", elsewhere = listOf(Elsewhere(Elsewhere.Kind.RENT, "MagentaTV", 2.99, "https://m"), Elsewhere(Elsewhere.Kind.SUBSCRIPTION, "MUBI", 15.99, "https://u")))
+        var saved = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, { saved++ }) { _, _ -> } } } }
+            compose.onNodeWithText("Nicht bei deinen Diensten").assertIsDisplayed()
+            compose.onNodeWithText("Am günstigsten: Leihen bei MagentaTV, 2,99\u00a0€").assertIsDisplayed()
+            compose.onNodeWithText("MUBI").assertDoesNotExist()
+            compose.onNodeWithText("Alle Anbieter").performClick()
+            compose.onNodeWithText("ab 15,99\u00a0€ im Monat").assertExists()
+            compose.onNodeWithContentDescription("Titel x für später merken").performClick()
+            compose.runOnIdle { assertEquals(1, saved) }
+        }
+    }
+
+    @Test fun `Meldung oeffnet die Merkliste`() {
+        Watchlist(app).toggle(title("z"))
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)).use {
+            compose.onNodeWithText("Für später").assertIsDisplayed()
+            compose.onNodeWithText("Titel z").assertIsDisplayed()
         }
     }
 }

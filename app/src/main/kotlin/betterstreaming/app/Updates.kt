@@ -57,7 +57,6 @@ object Updates {
 
     private const val BASE = "https://github.com/DerkannJa/Better-Streaming/releases/latest/download"
     private const val TAG = "BetterStreaming"
-    private const val CHANNEL = "updates"
     const val INSTALL = "betterstreaming.INSTALL"
 
     @Volatile var visible = false
@@ -215,15 +214,16 @@ object Updates {
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission") // geprüft in mayNotify
-    internal fun tell(context: Context, title: String, text: String, open: Intent = Intent()) {
+    internal fun tell(context: Context, title: String, text: String, open: Intent = Intent(), id: Int = 1, channel: String = "Updates") {
         if (!mayNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.deleteNotificationChannel("updates") // hieß bis 0.3.12 so
+        manager.createNotificationChannel(NotificationChannel(channel, channel, NotificationManager.IMPORTANCE_DEFAULT))
         val target = PendingIntent.getActivity(
-            context, 1, open.setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, id, open.setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        manager.notify(1, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download_done)
+        manager.notify(id, NotificationCompat.Builder(context, channel).setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text).setContentIntent(target).setAutoCancel(true).build())
     }
 

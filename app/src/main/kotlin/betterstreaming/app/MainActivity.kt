@@ -46,11 +46,14 @@ import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private val remote get() = (application as StreamingApp).remote
+    private var page by mutableStateOf(Page.YOUTUBE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { StreamingTheme { Main(remote) } }
+        page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
+        if (savedInstanceState == null) openList(intent)
+        setContent { StreamingTheme { Main(remote, page) { page = it } } }
         if (!BuildConfig.DEBUG && savedInstanceState == null) {
             Updates.news(this)?.let(remote::report)
             installIfAsked(intent)
@@ -59,8 +62,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        openList(intent)
         installIfAsked(intent)
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("page", page.name)
+    }
+
+    /** Kommt von der Meldung „ist jetzt verfügbar“. */
+    private fun openList(intent: Intent) { if (intent.action == Watchlist.OPEN) page = Page.TITLES }
 
     /** Kommt von der Meldung „Update ist bereit“. */
     private fun installIfAsked(intent: Intent) {
@@ -105,11 +117,10 @@ private enum class Page(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Main(remote: TvRemote) {
+private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
-    var page by rememberSaveable { mutableStateOf(Page.YOUTUBE) }
     var picking by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
     LaunchedEffect(Unit) {
@@ -137,7 +148,7 @@ private fun Main(remote: TvRemote) {
                 Player(ui, remote)
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
-                        ShortNavigationBarItem(page == p, { page = p }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
+                        ShortNavigationBarItem(page == p, { onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
                     }
                 }
             }
@@ -154,7 +165,7 @@ private fun Main(remote: TvRemote) {
                 if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
                     CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { picking = true }
                 }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, Modifier.fillMaxSize()) { CastButton(ui) { picking = true } }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize()) { CastButton(ui) { picking = true } }
             }
         }
     }

@@ -171,12 +171,42 @@ class CoreTest {
         assertEquals("http://1.2.3.4:8008/dd.xml", DialFinder.location("HTTP/1.1 200 OK\r\nLOCATION: http://1.2.3.4:8008/dd.xml\r\n"))
     }
 
-    @Test fun `Suche zeigt nur enthaltene Angebote der eigenen Dienste`() {
-        fun offer(kind: String, name: String, url: String) = """{"monetizationType":"$kind","standardWebURL":"$url","package":{"technicalName":"$name"}}"""
-        fun node(title: String, vararg offers: String) = """{"node":{"objectType":"SHOW","content":{"title":"$title","originalReleaseYear":2023,"posterUrl":"/poster/1/{profile}/x.{format}"},"offers":[${offers.joinToString(",")}]}}"""
-        val found = TitleSearch().parse("""{"data":{"popularTitles":{"edges":[${node("Frieren", offer("FLATRATE", "netflix", "https://n/1"), offer("FLATRATE", "netflix", "https://n/2"), offer("FLATRATE", "crunchyroll", "https://c/1"), offer("BUY", "disneyplus", "https://d/1"))},${node("Nur Kauf", offer("BUY", "thalia", "https://t/1"))}]}}}""")
-        assertEquals(listOf(Title("Frieren", 2023, true, "https://images.justwatch.com/poster/1/s166/x.jpg", mapOf(Service.CRUNCHYROLL to "https://c/1", Service.NETFLIX to "https://n/1"))), found)
-        assertEquals(Service.CRUNCHYROLL, found[0].offers.keys.first())
+    private fun offer(kind: String, name: String, url: String, price: Double? = null, form: String = "HD", plans: String = "") =
+        """{"monetizationType":"$kind","presentationType":"$form","retailPriceValue":$price,"currency":"EUR","standardWebURL":"$url","package":{"technicalName":"$name","clearName":"$name","planOffers":[$plans]}}"""
+    private fun node(title: String, vararg offers: String) =
+        """{"id":"$title","objectType":"SHOW","content":{"title":"$title","originalReleaseYear":2023,"posterUrl":"/poster/1/{profile}/x.{format}"},"offers":[${offers.joinToString(",")}]}"""
+
+    @Test fun `Suche trennt eigene Dienste von anderen Anbietern`() {
+        val found = TitleSearch().parse("""{"data":{"popularTitles":{"edges":[{"node":${node("Frieren", offer("FLATRATE", "netflix", "https://n/1"), offer("FLATRATE", "netflix", "https://n/2"), offer("FLATRATE", "crunchyroll", "https://c/1"), offer("BUY", "entertaintv", "https://d/1", 9.99))}}]}}}""")
+        val title = found.single()
+        assertEquals(mapOf(Service.CRUNCHYROLL to "https://c/1", Service.NETFLIX to "https://n/1"), title.offers)
+        assertEquals(Service.CRUNCHYROLL, title.offers.keys.first())
+        assertEquals("https://images.justwatch.com/poster/1/s166/x.jpg", title.poster)
+        // Der Kauf bei einem eigenen Dienst ist nicht im Abo enthalten.
+        assertEquals(listOf(Elsewhere(Elsewhere.Kind.BUY, "entertaintv", 9.99, "https://d/1")), title.elsewhere)
+    }
+
+    @Test fun `guenstigster Anbieter`() {
+        val plans = """{"retailPriceValue":3.99,"durationDays":30,"isTrial":false},{"retailPriceValue":0.99,"durationDays":7,"isTrial":true},{"retailPriceValue":1.5,"durationDays":365,"isTrial":false}"""
+        fun first(vararg offers: String) = TitleSearch().parseLookup("""{"data":{"nodes":[${node("X", *offers)}]}}""").single()
+        val t = first(
+            offer("RENT", "teuer", "https://a", 4.99), offer("RENT", "guenstig", "https://b", 3.49), offer("RENT", "guenstig", "https://c", 2.99),
+            offer("RENT", "ohnepreis", "https://d"), offer("BUY", "laden", "https://e", 2.49, "BLURAY"), offer("FLATRATE", "abo", "https://f", plans = plans),
+            offer("CINEMA", "kino", "https://g"), offer("RENT", "unsicher", "http://h", 0.5),
+        )
+        assertEquals(listOf("guenstig", "teuer", "ohnepreis"), t.elsewhere.filter { it.kind == Elsewhere.Kind.RENT }.map { it.provider })
+        assertEquals("https://c", t.elsewhere.first().url)
+        assertEquals(3.99, t.elsewhere.first { it.kind == Elsewhere.Kind.SUBSCRIPTION }.price)
+        assertEquals("laden", t.cheapest?.provider)
+        assertEquals("frei", first(offer("RENT", "a", "https://a", 0.99), offer("ADS", "frei", "https://b")).cheapest?.provider)
+        assertEquals(null, first().cheapest)
+        assertEquals(null, first(offer("FLATRATE", "BBC Player Amazon channel", "https://a", plans = plans)).cheapest)
+    }
+
+    @Test fun `Merkliste haelt unklare Antworten nicht fuer nicht verfuegbar`() {
+        val answer = """{"errors":[{}],"data":{"nodes":[null,{"id":"a","content":null,"offers":null},{"id":"b","content":{"title":"B"},"offers":null},${node("C")}]}}"""
+        assertEquals(listOf("C"), TitleSearch().parseLookup(answer).map { it.id })
+        assertFailsWith<LoungeException> { TitleSearch().parseLookup("""{"data":null}""") }
     }
 
     @Test fun `Dienste am Fire TV`() {

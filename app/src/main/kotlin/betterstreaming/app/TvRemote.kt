@@ -26,11 +26,12 @@ import org.json.JSONObject
 class StreamingApp : Application() {
     lateinit var remote: TvRemote
         private set
+    val watchlist by lazy { Watchlist(this) }
 
     override fun onCreate() {
         super.onCreate()
         remote = TvRemote(this)
-        if (!BuildConfig.DEBUG) Updates.schedule(this)
+        if (!BuildConfig.DEBUG) { Updates.schedule(this); Watchlist.schedule(this) }
     }
 }
 
