@@ -25,6 +25,8 @@ import betterstreaming.core.Title
 import betterstreaming.core.TitleSearch
 import coil3.compose.AsyncImage
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, onTrailer: (Title) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var titles by remember { mutableStateOf(emptyList<Title>()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -57,6 +59,14 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             status = "Suche nicht erreichbar"
         }
     }
+    var fresh by remember { mutableStateOf(emptyList<Title>()) }
+    var popular by remember { mutableStateOf(emptyList<Title>()) }
+    var details by remember { mutableStateOf<Title?>(null) }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.onSuccess { fresh = it } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.onSuccess { popular = it } }
+    details?.let { title ->
+        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, { s, u -> remote.open(s, u); details = null }) { details = null }
+    }
     LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
@@ -67,15 +77,18 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         status?.let { item { Text(it) } }
+        if (text.isBlank()) item { Suggest { details = it } }
         if (text.isBlank() && remembered.isNotEmpty()) {
             item {
                 Text("Für später", style = MaterialTheme.typography.titleMedium)
-                Text("Du bekommst eine Meldung, sobald einer deiner Dienste den Titel hat.", style = MaterialTheme.typography.bodySmall)
+                Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
             }
-            items(remembered.sortedByDescending { it.title.offers.isNotEmpty() }, { "merk" + it.title.id }) { (title, arrived) ->
-                TitleRow(title, true, arrived, { watchlist.toggle(title) }, remote::open)
+            items(remembered.sortedByDescending { it.title.offers.isNotEmpty() }, { "merk" + it.title.id }) { (title, arrived, limit) ->
+                TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) }
             }
         }
+        if (text.isBlank()) item { Shelf("Neu bei deinen Diensten", fresh) { details = it } }
+        if (text.isBlank()) item { Shelf("Beliebt bei deinen Diensten", popular) { details = it } }
         if (text.isBlank()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("App am Fernseher öffnen", style = MaterialTheme.typography.titleMedium)
@@ -85,7 +98,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         items(titles, { it.id }) { title ->
-            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, remote::open)
+            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer) { s, u -> remote.open(s, u) }
         }
         if (titles.isNotEmpty()) item { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
     }
@@ -93,7 +106,8 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, onOpen: (Service, String) -> Unit) = Row {
+internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, limit: Double? = null, onAlarm: ((Double?) -> Unit)? = null, onTrailer: ((Title) -> Unit)? = null, onOpen: (Service, String) -> Unit) = Row {
+    var asking by remember { mutableStateOf(false) }
     var all by rememberSaveable(title.id) { mutableStateOf(false) }
     val browser = LocalUriHandler.current
     AsyncImage(title.poster, null, Modifier.size(80.dp, 120.dp))
@@ -102,7 +116,8 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
         Row {
             Column(Modifier.weight(1f)) {
                 Text(title.name, style = MaterialTheme.typography.titleMedium)
-                Text(listOfNotNull(if (title.series) "Serie" else "Film", title.year?.toString()).joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                Text(facts(title), style = MaterialTheme.typography.bodySmall)
+                if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
             }
             IconToggleButton(remembered, { onRemember() }) {
                 Icon(
@@ -115,11 +130,17 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }
         }
+        title.leaves?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
+            Text("Nur noch bis ${it.format(DateTimeFormatter.ofPattern("d.M.yyyy"))}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (onTrailer != null) TextButton({ onTrailer(title) }, contentPadding = PaddingValues(0.dp)) { Text("Trailer auf YouTube suchen") }
         if (title.offers.isNotEmpty()) return@Column
         Text("Nicht bei deinen Diensten", style = MaterialTheme.typography.bodyMedium)
         title.cheapest?.let { best ->
             Text(if (best.price == null) "Kostenlos bei ${best.provider}" else "Am günstigsten: ${best.kind.label} bei ${best.provider}, ${price(best)}", style = MaterialTheme.typography.bodyMedium)
         }
+        if (onAlarm != null && title.bestPrice != null) TextButton({ asking = true }, contentPadding = PaddingValues(0.dp)) { Text(if (limit == null) "Preisalarm setzen" else "Preisalarm ab ${euro(limit)}") }
+        if (asking && onAlarm != null) PriceAlarm(limit ?: title.bestPrice?.price, limit != null, { onAlarm(it); asking = false }) { asking = false }
         if (title.elsewhere.isEmpty()) return@Column
         TextButton({ all = !all }, contentPadding = PaddingValues(0.dp)) { Text(if (all) "Weniger" else "Alle Anbieter") }
         if (all && title.series) Text("Kaufpreise gelten teils nur für einzelne Staffeln.", style = MaterialTheme.typography.bodySmall)
@@ -136,6 +157,6 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
 }
 
 private fun price(offer: Elsewhere): String {
-    val amount = NumberFormat.getCurrencyInstance(Locale.GERMANY).format(offer.price)
+    val amount = euro(offer.price!!)
     return if (offer.kind == Elsewhere.Kind.SUBSCRIPTION) "ab $amount im Monat" else amount
 }

@@ -1,17 +1,29 @@
 package betterstreaming.core
 
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** [catalog]: Namen bei JustWatch. [packages]: Teile des App-Namens am Fernseher, in Suchreihenfolge. */
-enum class Service(val label: String, val home: String, internal val catalog: Set<String>, internal val packages: List<String>) {
-    CRUNCHYROLL("Crunchyroll", "https://www.crunchyroll.com/", setOf("crunchyroll"), listOf("crunchyroll")),
-    NETFLIX("Netflix", "https://www.netflix.com/", setOf("netflix", "netflixbasicwithads"), listOf("netflix.ninja", "netflix")),
-    DISNEY("Disney+", "https://www.disneyplus.com/", setOf("disneyplus"), listOf("disneyplus")),
-    TWITCH("Twitch", "https://www.twitch.tv/", setOf("twitch"), listOf("twitch")),
-    MAGENTA("MagentaTV", "https://web.magentatv.de/", setOf("entertaintv", "magentatvplus"), listOf("magentatv", "magenta")),
+enum class Service(val label: String, val home: String, internal val catalog: Set<String>, internal val packages: List<String>, private val hosts: List<String>) {
+    CRUNCHYROLL("Crunchyroll", "https://www.crunchyroll.com/", setOf("crunchyroll"), listOf("crunchyroll"), listOf("crunchyroll.com")),
+    NETFLIX("Netflix", "https://www.netflix.com/", setOf("netflix", "netflixbasicwithads"), listOf("netflix.ninja", "netflix"), listOf("netflix.com")),
+    DISNEY("Disney+", "https://www.disneyplus.com/", setOf("disneyplus"), listOf("disneyplus"), listOf("disneyplus.com")),
+    TWITCH("Twitch", "https://www.twitch.tv/", setOf("twitch"), listOf("twitch"), listOf("twitch.tv")),
+    MAGENTA("MagentaTV", "https://web.magentatv.de/", setOf("entertaintv", "magentatvplus"), listOf("magentatv", "magenta"), listOf("magentatv.de", "magenta.tv"));
+
+    companion object {
+        private val LINK = Regex("""https://[^\s<>"]+""")
+
+        /** Dienst und Link aus geteiltem Text. */
+        fun shared(text: String): Pair<Service, String>? = LINK.findAll(text).firstNotNullOfOrNull { match ->
+            val url = match.value.trimEnd('.', ',', ')')
+            val host = runCatching { URI(url).host }.getOrNull()?.lowercase() ?: return@firstNotNullOfOrNull null
+            entries.firstOrNull { s -> s.hosts.any { host == it || host.endsWith(".$it") } }?.let { it to url }
+        }
+    }
 }
 
 /** Angebot außerhalb der eigenen Dienste. [price]: Euro, bei [Kind.SUBSCRIPTION] je Monat, null wenn unbekannt. */
@@ -22,23 +34,68 @@ data class Elsewhere(val kind: Kind, val provider: String, val price: Double?, v
     enum class Kind(val label: String) { FREE("Kostenlos"), RENT("Leihen"), BUY("Kaufen"), DISC("DVD/Blu-ray"), SUBSCRIPTION("Abo"), CINEMA("Kino") }
 }
 
+data class Episode(val season: Int, val number: Int) : Comparable<Episode> {
+    override fun compareTo(other: Episode) = compareValuesBy(this, other, { it.season }, { it.number })
+    override fun toString() = "Staffel $season, Folge $number"
+}
+
+/** [rating]: IMDb-Wert. [age]: Altersfreigabe. */
+data class Details(val minutes: Int? = null, val rating: Double? = null, val age: Int? = null, val genres: List<String> = emptyList(), val text: String = "")
+
 /** [offers]: in den eigenen Diensten enthalten. [elsewhere]: alles andere, je Art der günstigste Preis zuerst. */
 data class Title(
     val id: String, val name: String, val year: Int?, val series: Boolean, val poster: String?,
     val offers: Map<Service, String>, val elsewhere: List<Elsewhere> = emptyList(),
+    val details: Details = Details(),
+    /** Tag (JJJJ-MM-TT), an dem der Titel beim letzten eigenen Dienst endet; null, solange kein Ende bekannt ist. */
+    val leaves: String? = null,
+    /** Neueste Folge bei einem eigenen Dienst; nur bei [TitleSearch.lookup] gefüllt. */
+    val episode: Episode? = null,
 ) {
     /** Der billigste Weg, den Titel zu sehen, wenn ihn kein eigener Dienst hat. */
     val cheapest: Elsewhere? get() = elsewhere.firstOrNull { it.kind == Elsewhere.Kind.FREE } ?: elsewhere.filter { it.price != null && !it.needsPrime }.minByOrNull { it.price!! }
 }
+
+/** Wonach „Was schauen wir?“ auswählt. */
+enum class Mood(val label: String, internal val genres: List<String>) {
+    LAUGH("Lachen", listOf("cmy")), THRILL("Spannung", listOf("trl", "crm")), ACTION("Action", listOf("act")),
+    FEEL("Gefühl", listOf("rma", "drm")), FANTASY("Fantasy & Sci-Fi", listOf("fnt", "scf")), ANIME("Anime", listOf("ani")),
+    FEAR("Grusel", listOf("hrr")), FAMILY("Familie", listOf("fml")),
+}
+
+/** [maxMinutes] gilt nur für Filme. */
+enum class Length(val label: String, internal val maxMinutes: Int?) { SHORT("Bis 95 Min.", 95), MEDIUM("Bis 2 Std.", 125), ANY("Film, egal", null), SERIES("Serie", null) }
 
 /** Sucht Filme und Serien über alle Dienste. Inoffizielle JustWatch-Schnittstelle. */
 class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/graphql") {
     fun search(text: String): List<Title> = parse(ask(SEARCH, JSONObject().put("s", text)))
 
     /** Aktueller Stand gemerkter Titel. Was nicht sicher beantwortet wurde, fehlt im Ergebnis. */
-    fun lookup(ids: List<String>): List<Title> = ids.chunked(40).flatMap { part ->
+    fun lookup(ids: List<String>): List<Title> = ids.chunked(10).flatMap { part ->
         parseLookup(ask(LOOKUP, JSONObject().put("ids", JSONArray(part))))
     }
+
+    /** Beliebtes, nur aus den eigenen Diensten. */
+    fun popular(): List<Title> = parse(ask(POPULAR, JSONObject().put("n", 30).put("f", own()))).filter { it.offers.isNotEmpty() }
+
+    /** Neu bei den eigenen Diensten. */
+    fun fresh(): List<Title> {
+        val edges = JSONObject(ask(FRESH, JSONObject().put("f", own()))).optJSONObject("data")?.optJSONObject("newTitles")?.optJSONArray("edges")
+            ?: throw LoungeException("Suche liefert keine lesbare Antwort")
+        return (0 until edges.length()).mapNotNull { edges.getJSONObject(it).optJSONObject("node") }
+            .mapNotNull { node -> title(node.optJSONObject("show") ?: node) }.filter { it.offers.isNotEmpty() }.distinctBy { it.id }
+    }
+
+    /** Auswahl für „Was schauen wir?“, gut bewertet zuerst gefiltert, aber nicht sortiert. */
+    fun suggestions(mood: Mood, length: Length): List<Title> {
+        val filter = own().put("genres", JSONArray(mood.genres)).put("objectTypes", JSONArray(listOf(if (length == Length.SERIES) "SHOW" else "MOVIE")))
+        if (mood == Mood.ANIME) filter.put("productionCountries", JSONArray(listOf("JP")))
+        length.maxMinutes?.let { filter.put("runtime", JSONObject().put("max", it).put("min", 60)) }
+        val all = parse(ask(POPULAR, JSONObject().put("n", 80).put("f", filter))).filter { it.offers.isNotEmpty() }
+        return all.filter { (it.details.rating ?: 0.0) >= 6.5 }.ifEmpty { all }
+    }
+
+    private fun own() = JSONObject().put("packages", JSONArray(OWN)).put("monetizationTypes", JSONArray(INCLUDED))
 
     private fun ask(query: String, variables: JSONObject): String {
         val body = JSONObject().put("query", query).put("variables", variables).toString()
@@ -84,7 +141,26 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
                 ?.let { "https://images.justwatch.com" + it.replace("{profile}", "s166").replace("{format}", "jpg") },
             offers.mapNotNull { o -> own(o)?.let { it to o.getString("standardWebURL") } }.distinctBy { it.first }.sortedBy { it.first }.toMap(),
             elsewhere,
+            Details(
+                content.optInt("runtime").takeIf { it > 0 }, content.optJSONObject("scoring")?.optDouble("imdbScore")?.takeIf { it > 0 },
+                content.optString("ageCertification").toIntOrNull(),
+                content.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.getJSONObject(it).optString("translation") } }.orEmpty(),
+                if (content.isNull("shortDescription")) "" else content.optString("shortDescription"),
+            ),
+            leaves(offers.filter { own(it) != null }), episode(node, ::own),
         )
+    }
+
+    /** Ein einziges Angebot ohne Enddatum genügt, und der Titel bleibt. */
+    private fun leaves(own: List<JSONObject>): String? {
+        val ends = own.map { if (it.isNull("availableTo")) "" else it.optString("availableTo").take(10) }
+        return ends.takeIf { it.isNotEmpty() && it.all(DAY::matches) }?.max()
+    }
+
+    private fun episode(node: JSONObject, own: (JSONObject) -> Service?): Episode? {
+        fun JSONObject.all(name: String) = optJSONArray(name)?.let { list -> (0 until list.length()).mapNotNull(list::optJSONObject) }.orEmpty()
+        return node.all("seasons").flatMap { it.all("episodes") }.filter { e -> e.all("offers").any { own(it) != null } }
+            .mapNotNull { it.optJSONObject("content") }.map { Episode(it.optInt("seasonNumber"), it.optInt("episodeNumber")) }.maxOrNull()
     }
 
     private fun elsewhere(offer: JSONObject): Elsewhere? {
@@ -119,11 +195,17 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
 
     private companion object {
         val INCLUDED = setOf("FLATRATE", "FREE", "ADS")
-        const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl} " +
-            "offers(country:DE,platform:WEB){monetizationType presentationType retailPriceValue currency standardWebURL " +
+        /** Kurznamen der eigenen Dienste, passend zu [Service.catalog]. */
+        val OWN = listOf("cru", "nfx", "nfa", "dnp", "twc", "etv", "mag")
+        val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
+        const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl runtime ageCertification shortDescription genres{translation(language:\"de\")} scoring{imdbScore}} " +
+            "offers(country:DE,platform:WEB){monetizationType presentationType retailPriceValue currency standardWebURL availableTo " +
             "package{technicalName clearName planOffers(country:DE,platform:WEB){retailPriceValue durationDays isTrial}}}}"
         const val SEARCH = "query(\$s:String!){popularTitles(country:DE,first:20,filter:{searchQuery:\$s}){edges{node{...F}}}}$FIELDS"
-        const val LOOKUP = "query(\$ids:[ID!]!){nodes(ids:\$ids){...F}}$FIELDS"
+        const val LOOKUP = "query(\$ids:[ID!]!){nodes(ids:\$ids){...F ... on Show{seasons(sortDirection:DESC,limit:2){episodes(sortDirection:DESC,limit:30){" +
+            "content(country:DE,language:\"de\"){seasonNumber episodeNumber} offers(country:DE,platform:WEB){monetizationType package{technicalName}}}}}}}$FIELDS"
+        const val POPULAR = "query(\$n:Int!,\$f:TitleFilter){popularTitles(country:DE,first:\$n,filter:\$f){edges{node{...F}}}}$FIELDS"
+        const val FRESH = "query(\$f:TitleFilter){newTitles(country:DE,first:40,filter:\$f,priceDrops:false){edges{node{... on Movie{...F} ... on Season{show{...F}}}}}}$FIELDS"
     }
 }
 

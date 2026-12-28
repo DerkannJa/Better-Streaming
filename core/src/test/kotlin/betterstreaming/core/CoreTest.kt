@@ -329,4 +329,61 @@ class CoreTest {
         assertEquals(null, Account.from("PREF=x; SOCS=y", "0", "", "", "Test"))
         assertEquals(null, Account.from(null, "0", "", "", "Test"))
     }
+
+    /** Nachgebauter LG-Fernseher. */
+    private class FakeLg(val rejectSigned: Boolean = false, val confirm: Boolean = true) : LgApps.Line {
+        val sent = mutableListOf<org.json.JSONObject>()
+        private val answers = ArrayDeque<String>()
+        override fun receive(seconds: Long) = answers.removeFirstOrNull()
+        override fun send(text: String) {
+            val m = org.json.JSONObject(text); sent += m
+            val id = m.getString("id"); val payload = m.getJSONObject("payload")
+            if (m.getString("type") == "register") {
+                val signed = payload.getJSONObject("manifest").has("signed")
+                if (signed && rejectSigned) { answers += """{"type":"error","id":"$id","error":"403"}"""; return }
+                if (!payload.has("client-key")) answers += """{"type":"response","id":"$id","payload":{"pairingType":"PROMPT"}}"""
+                if (confirm) answers += """{"type":"registered","id":"$id","payload":{"client-key":"K"}}"""
+            } else {
+                answers += """{"type":"response","id":"fremd","payload":{}}"""
+                answers += if ("listLaunchPoints" in m.getString("uri")) """{"type":"response","id":"$id","payload":{"launchPoints":[{"id":"netflix","title":"Netflix"},{"id":"com.disney.disneyplus-prod","title":"Disney+"}]}}"""
+                else """{"type":"response","id":"$id","payload":{"returnValue":true}}"""
+            }
+        }
+    }
+
+    @Test fun `LG startet den Titel und merkt sich die Kopplung`() {
+        for (reject in listOf(false, true)) {
+            val tv = FakeLg(reject); var key = ""
+            assertEquals("Netflix", LgApps(tv, "") { key = it }.open(Service.NETFLIX, "https://www.netflix.com/de/title/81234?s=a"))
+            assertEquals("K", key)
+            val start = tv.sent.last()
+            assertEquals("ssap://system.launcher/launch", start.getString("uri"))
+            assertTrue("%2F81234&" in start.getJSONObject("payload").getString("contentId"))
+        }
+        val known = FakeLg()
+        LgApps(known, "K") { fail("Schlüssel ist schon bekannt") }.open(Service.DISNEY, "https://www.disneyplus.com/x")
+        assertEquals("K", known.sent.first().getJSONObject("payload").getString("client-key"))
+        assertEquals("https://www.disneyplus.com/x", known.sent.last().getJSONObject("payload").getJSONObject("params").getString("contentTarget"))
+        assertFailsWith<IllegalStateException> { LgApps(FakeLg(), "K") {}.open(Service.CRUNCHYROLL, null) }
+        assertFailsWith<IllegalStateException> { LgApps(FakeLg(confirm = false), "") {}.open(Service.NETFLIX, null) }
+    }
+
+    @Test fun `geteilte Links anderer Dienste`() {
+        assertEquals(Service.NETFLIX to "https://www.netflix.com/de/title/81234?s=a&trkid=1", Service.shared("Schau mal: https://www.netflix.com/de/title/81234?s=a&trkid=1"))
+        assertEquals(Service.CRUNCHYROLL, Service.shared("https://www.crunchyroll.com/de/watch/GX1/folge.")?.first)
+        assertEquals(null, Service.shared("https://netflix.com.boese.example/title/1"))
+        assertEquals(null, Service.shared("http://www.netflix.com/title/1 kein https"))
+    }
+
+    @Test fun `Details, Ende und neueste Folge nur aus eigenen Diensten`() {
+        fun parse(offers: String, seasons: String = "") = TitleSearch().parseLookup("""{"data":{"nodes":[{"id":"a","objectType":"SHOW","content":{"title":"A","runtime":24,"ageCertification":"12","shortDescription":null,"genres":[{"translation":"Drama"}],"scoring":{"imdbScore":8.1}},"offers":[$offers]$seasons}]}}""").single()
+        fun own(end: String) = """{"monetizationType":"FLATRATE","standardWebURL":"https://n","availableTo":$end,"package":{"technicalName":"netflix"}}"""
+        fun episode(n: Int, name: String) = """{"content":{"seasonNumber":2,"episodeNumber":$n},"offers":[{"monetizationType":"FLATRATE","package":{"technicalName":"$name"}}]}"""
+        assertEquals("2027-01-05", parse(own("\"2027-01-05T00:00:00Z\"") + "," + own("\"2027-01-02\"")).leaves)
+        assertEquals(null, parse(own("\"2027-01-05\"") + "," + own("null")).leaves)
+        val t = parse(own("null"), ""","seasons":[{"episodes":[${episode(9, "amazonprime")},${episode(8, "netflix")},${episode(7, "netflix")}]}]""")
+        assertEquals(Episode(2, 8), t.episode)
+        assertEquals(Details(24, 8.1, 12, listOf("Drama"), ""), t.details)
+        assertTrue(Episode(3, 1) > Episode(2, 99))
+    }
 }

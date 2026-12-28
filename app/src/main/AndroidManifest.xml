@@ -8,7 +8,9 @@
     <!-- Klartext-HTTP: Fernseher im WLAN bieten DIAL nur ohne TLS an. YouTube läuft über https. -->
     <application
         android:name=".StreamingApp"
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/sicherung"
+        android:fullBackupContent="@xml/sicherung_alt"
         android:icon="@mipmap/ic_launcher"
         android:label="Better Streaming"
         android:supportsRtl="true"

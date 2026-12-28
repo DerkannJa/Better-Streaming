@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -122,6 +123,7 @@ private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
     var picking by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
     LaunchedEffect(Unit) {
         remote.ui.map { it.notice }.distinctUntilChanged().filterNotNull().collect { note ->
@@ -160,12 +162,12 @@ private fun Main(remote: TvRemote, page: Page, onPage: (Page) -> Unit) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
                 var cast by remember { mutableStateOf(CastSpot()) }
-                YouTubePage(page == Page.YOUTUBE && !fullscreen, Modifier.fillMaxSize(), { cast = it }, remote::accountSeen) { waiting = it }
+                YouTubePage(page == Page.YOUTUBE && !fullscreen, search, Modifier.fillMaxSize(), { cast = it }, remote::accountSeen) { waiting = it }
                 // Sitzt in YouTubes Kopfzeile neben deren Knöpfen.
                 if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
                     CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { picking = true }
                 }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize()) { CastButton(ui) { picking = true } }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize(), { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) { CastButton(ui) { picking = true } }
             }
         }
     }
@@ -284,7 +286,7 @@ private class Pull(context: Context) : SwipeRefreshLayout(context) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastSpot) -> Unit, onAccount: (String) -> Unit, onVideo: (YouTubeLink) -> Unit) {
+private fun YouTubePage(visible: Boolean, search: String?, modifier: Modifier, onCastSpot: (CastSpot) -> Unit, onAccount: (String) -> Unit, onVideo: (YouTubeLink) -> Unit) {
     val moveCast by rememberUpdatedState(onCastSpot)
     val send by rememberUpdatedState(onVideo)
     val seeAccount by rememberUpdatedState(onAccount)
@@ -349,6 +351,7 @@ private fun YouTubePage(visible: Boolean, modifier: Modifier, onCastSpot: (CastS
         }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
+    LaunchedEffect(search) { if (search != null) web.loadUrl(HOME + "results?search_query=" + Uri.encode(search)) }
     BackHandler(visible && canGoBack) { web.goBack() }
     AndroidView({ pull }, modifier, update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
 }

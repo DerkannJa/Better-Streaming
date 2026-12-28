@@ -82,7 +82,13 @@ object Updates {
         if (trigger == Trigger.MANUAL && !allowed) { wanted = true; return askForPermission(context) }
         val now = if (wanted && allowed) Trigger.MANUAL else trigger
         wanted = false
-        thread(isDaemon = true) { runCatching { run(app, now) } }
+        thread(isDaemon = true) {
+            // Kurz nach dem Öffnen steht das Netz oft noch nicht: von selbst noch zweimal versuchen.
+            for (pause in if (now == Trigger.MANUAL) listOf(0L) else listOf(0L, 10L, 30L)) {
+                Thread.sleep(pause * 1000)
+                if (pause > 0 && !visible || runCatching { run(app, now) }.isSuccess) break
+            }
+        }
     }
 
     fun askForPermission(context: Context) {

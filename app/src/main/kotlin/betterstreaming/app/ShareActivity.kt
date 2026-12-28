@@ -7,16 +7,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import betterstreaming.core.Service
 import betterstreaming.core.YouTubeLink
 
-/** „Teilen“ aus der YouTube-App: schickt das Video an den Fernseher, ohne die App zu wechseln. */
+/** „Teilen“ aus YouTube und den anderen Diensten: schickt es an den Fernseher, ohne die App zu wechseln. */
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val remote = (application as StreamingApp).remote
-        val link = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(YouTubeLink::parse)
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        val link = YouTubeLink.parse(text)
         if (link == null) {
-            toast("Kein YouTube-Video")
+            val shared = Service.shared(text)
+            if (shared != null) return openAt(remote, shared.first, shared.second)
+            toast("Diesen Link kennt Better Streaming nicht. Es gehen YouTube, ${Service.entries.joinToString { it.label }}.")
             finish()
             return
         }
@@ -44,6 +48,20 @@ class ShareActivity : ComponentActivity() {
                     ui.askFirst(link) -> PlayChoice(ui.names, ::send, ::finish)
                     else -> LaunchedEffect(Unit) { send(PlayMode.NOW) }
                 }
+            }
+        }
+    }
+
+    /** Anderer Dienst: Gerät wählen, falls nötig, dann dort öffnen. */
+    private fun openAt(remote: TvRemote, service: Service, url: String) = setContent {
+        StreamingTheme {
+            val ui by remote.ui.collectAsStateWithLifecycle()
+            var picking by remember { mutableStateOf(remote.ui.value.selected.isEmpty()) }
+            if (picking) TvPicker(ui, remote) { if (remote.ui.value.selected.isEmpty()) finish() else picking = false }
+            else LaunchedEffect(Unit) {
+                toast("${service.label} wird auf ${remote.ui.value.names} geöffnet")
+                remote.open(service, url) { runOnUiThread { remote.ui.value.notice?.let { toast(it.text) }; remote.noticeShown() } }
+                finish()
             }
         }
     }

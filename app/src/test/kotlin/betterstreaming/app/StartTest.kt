@@ -7,11 +7,13 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import betterstreaming.core.Elsewhere
+import betterstreaming.core.Episode
 import betterstreaming.core.PlayerState
 import betterstreaming.core.Service
 import betterstreaming.core.Title
@@ -222,5 +224,46 @@ class StartTest {
             compose.onNodeWithText("Für später").assertIsDisplayed()
             compose.onNodeWithText("Titel z").assertIsDisplayed()
         }
+    }
+
+    @Test fun `Merkliste meldet Folgen, Wunschpreis und Ablauf je einmal`() {
+        val application = app as android.app.Application
+        shadowOf(application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val notes = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        val series = title("s", Service.CRUNCHYROLL); val film = title("f", elsewhere = listOf(Elsewhere(Elsewhere.Kind.RENT, "MagentaTV", 4.99, "https://m")))
+        Watchlist(app).apply { toggle(series); toggle(film); alarm(film, 3.0) }
+        fun check(vararg now: Title): List<String> { notes.setNotificationsEnabled(true); app.getSystemService(android.app.NotificationManager::class.java).cancelAll(); Watchlist(app) { now.toList() }.check(); return notes.allNotifications.map { it.extras.getString("android.title")!! }.sorted() }
+        fun rent(p: Double) = film.copy(elsewhere = listOf(Elsewhere(Elsewhere.Kind.RENT, "MagentaTV", p, "https://m"), Elsewhere(Elsewhere.Kind.SUBSCRIPTION, "MUBI", 1.0, "https://u")))
+        assertEquals(emptyList<String>(), check(series.copy(episode = Episode(1, 5)), rent(4.99))) // erste Kenntnis ist keine Neuigkeit
+        assertEquals(listOf("Titel f für 2,99\u00a0€", "Titel s: neue Folge"), check(series.copy(episode = Episode(1, 6)), rent(2.99)))
+        assertEquals(emptyList<String>(), check(series.copy(episode = null), rent(2.99)))
+        assertEquals(emptyList<String>(), check(series.copy(episode = Episode(1, 6)), rent(4.99)))
+        val soon = java.time.LocalDate.now().plusDays(5).toString()
+        assertEquals(listOf("Letzte Chance: Titel s", "Titel f für 2,99\u00a0€", "Titel s: neue Staffel"), check(series.copy(episode = Episode(2, 1), leaves = soon), rent(2.99)))
+        assertEquals(emptyList<String>(), check(series.copy(episode = Episode(2, 1), leaves = soon), rent(2.99)))
+        assertEquals(3.0, Watchlist(app).items.value.first().limit!!, 0.0)
+        assertEquals(4.5, parseEuro("4,50 €")!!, 0.0); assertNull(parseEuro("x"))
+    }
+
+    @Test fun `Vorschlaege wiederholen sich erst wenn alle dran waren`() {
+        val all = (1..7).map { title("v$it", Service.NETFLIX) }
+        var calls = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { Suggest({ _, _ -> calls++; all }) {} } } }
+            compose.onNodeWithText("Was schauen wir?").performClick()
+            compose.onNodeWithText("Drei Vorschläge").performClick()
+            fun shown() = all.map { it.name }.filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }.toSet()
+            compose.waitUntil(5_000) { shown().size == 3 }
+            val first = shown()
+            compose.onNodeWithText("Drei andere").performClick()
+            compose.waitUntil(5_000) { shown().size == 3 && shown() != first }
+            assertTrue((shown() intersect first).isEmpty())
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun `Teilen kennt andere Dienste`() {
+        val share = Intent(app, ShareActivity::class.java).setAction(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://www.netflix.com/title/81234")
+        ActivityScenario.launch<ShareActivity>(share).use { compose.onNodeWithText("Abspielen auf").assertExists() }
     }
 }

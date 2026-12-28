@@ -242,24 +242,28 @@ class TvRemote(private val app: Context) {
 
     // --- Andere Dienste am Fire TV ---
 
-    fun open(service: Service, url: String?) {
+    fun open(service: Service, url: String?, done: () -> Unit = {}) {
         val phone = url ?: service.home
         val targets = state.value.selected
-        if (targets.isEmpty()) return notify("Kein Fernseher ausgewählt")
+        if (targets.isEmpty()) { notify("Kein Fernseher ausgewählt"); return done() }
         state.update { it.copy(opening = true) }
         val open = AtomicInteger(targets.size)
         val answers = ConcurrentLinkedQueue<String>()
         val anyFailed = AtomicInteger()
         targets.forEach { tv ->
             thread(isDaemon = true) {
-                answers += try {
-                    check(tv.kind == Tv.Kind.DIAL) { "${tv.title}: ${service.label} geht dort nur über die App am Handy" }
+                answers += try { tv.let {
+                    if (tv.type == "LG-Fernseher") {
+                        lg(tv, service, url)
+                        return@let "${service.label} öffnet auf ${tv.title}"
+                    }
+                    check(tv.kind == Tv.Kind.DIAL && tv.type == "Fire TV") { "${tv.title}: ${service.label} geht dort nur über die App am Handy" }
                     when (fireTv(tv) { TvApps(it).open(service, url) }) {
                         TvApps.Result.TITLE -> "${service.label} öffnet auf ${tv.title}"
                         TvApps.Result.APP_ONLY -> if (url == null) "${service.label} öffnet auf ${tv.title}" else "${tv.title}: nur ${service.label} geöffnet, Titel dort suchen"
                         TvApps.Result.NOT_INSTALLED -> error("${service.label} ist auf ${tv.title} nicht installiert")
                     }
-                } catch (e: Exception) {
+                } } catch (e: Exception) {
                     Log.w("BetterStreaming", "Öffnen auf ${tv.title}", e)
                     anyFailed.incrementAndGet()
                     if (e is IllegalStateException && e.message != null) e.message!!
@@ -268,9 +272,16 @@ class TvRemote(private val app: Context) {
                 if (open.decrementAndGet() == 0) {
                     state.update { it.copy(opening = false) }
                     notify(answers.joinToString("\n"), phone.takeIf { anyFailed.get() > 0 })
+                    done()
                 }
             }
         }
+    }
+
+    private fun lg(tv: Tv, service: Service, url: String?) = try {
+        LgLine.open(tv.host).use { line -> LgApps(line, prefs.getString("lg:${tv.key}", "").orEmpty()) { prefs.edit().putString("lg:${tv.key}", it).apply() }.open(service, url) }
+    } catch (e: Exception) {
+        throw IllegalStateException("${tv.title}: ${if (e is IllegalStateException) e.message else "Fernseher antwortet nicht"}", e)
     }
 
     private fun <T> fireTv(tv: Tv, block: ((String) -> String) -> T): T {
