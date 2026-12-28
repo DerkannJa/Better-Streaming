@@ -48,6 +48,12 @@ object DialFinder {
         } finally { connection.disconnect() }
     }
 
+    /** Ob das Gerät antwortet, egal was. */
+    fun reachable(device: Device): Boolean {
+        val connection = open(device.youtubeUrl)
+        return try { connection.responseCode > 0 } catch (_: java.io.IOException) { false } finally { connection.disconnect() }
+    }
+
     /** Kennung der YouTube-App oder null, solange sie nicht läuft. */
     fun screenId(device: Device): String? {
         val connection = open(device.youtubeUrl)

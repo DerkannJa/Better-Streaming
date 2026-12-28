@@ -317,4 +317,30 @@ class StartTest {
         remote.started("ccccccccccc")
         assertEquals(listOf("bbbbbbbbbbb"), TvRemote(app).ui.value.queue.map { it.id })
     }
+
+    @Test fun `Auswahl zeigt nur eingeschaltete Geraete`() {
+        val on = Tv("An", Tv.Kind.CAST, "10.0.0.1:8009"); val off = Tv("Aus", Tv.Kind.CAST, "10.0.0.2:8009"); val chosen = Tv("Gewählt", Tv.Kind.DIAL, "http://10.0.0.3/YouTube"); val open = Tv("Ungeprüft", Tv.Kind.DIAL)
+        val ui = RemoteUi(tvs = listOf(on, off, chosen, open), selected = listOf(chosen), on = mapOf(on.key to true, off.key to false, chosen.key to false))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { TvPicker(ui, (app as StreamingApp).remote) {} } } }
+            compose.onNodeWithText("An").assertExists(); compose.onNodeWithText("Gewählt").assertExists()
+            compose.onNodeWithText("Aus").assertDoesNotExist(); compose.onNodeWithText("Ungeprüft").assertDoesNotExist()
+            compose.onNodeWithText("Ausgeschaltet: 1").performClick()
+            compose.onNodeWithText("Aus").assertExists()
+        }
+    }
+
+    @Test fun `Suche erkennt erreichbare und fehlende Geraete`() {
+        val server = java.net.ServerSocket(0)
+        val gone = java.net.ServerSocket(0).run { close(); localPort }
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { it.getInputStream().read(ByteArray(2048)); it.getOutputStream().write("HTTP/1.1 404 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) } } }
+        fun tv(n: String, port: Int) = """{"n":"$n","k":"DIAL","a":"http://127.0.0.1:$port/YouTube","s":""}"""
+        app.getSharedPreferences("streaming", Context.MODE_PRIVATE).edit().putString("tvs", "[${tv("da", server.localPort)},${tv("weg", gone)}]").commit()
+        val remote = TvRemote(app)
+        remote.search()
+        val end = System.nanoTime() + 5_000_000_000
+        while (remote.ui.value.on.size < 2 && System.nanoTime() < end) Thread.sleep(20)
+        server.close()
+        assertEquals(mapOf("DIAL:da" to true, "DIAL:weg" to false), remote.ui.value.on)
+    }
 }

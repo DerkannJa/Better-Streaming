@@ -425,4 +425,16 @@ class CoreTest {
         sent.clear(); keys.power(); awake = false; keys.power(); keys.press(FireKeys.Key.OK)
         assertEquals(listOf("input keyevent 223", "input keyevent 224", "input keyevent 23"), sent.filter { it.startsWith("input") })
     }
+
+    @Test fun `Chromecast verraet, ob der Fernseher an ist`() {
+        for ((status, on) in listOf("""{"isStandBy":true}""" to false, """{"isStandBy":false}""" to true, "{}" to true)) ServerSocket(0).use { server ->
+            val tv = thread { server.accept().use { s ->
+                val input = DataInputStream(s.getInputStream())
+                repeat(2) { input.readFully(ByteArray(input.readInt())) }
+                s.getOutputStream().write(CastLauncher.frame(CastLauncher.encode(CastLauncher.Message("receiver-0", "sender-0", "n", """{"type":"RECEIVER_STATUS","status":$status}"""))))
+            } }
+            Socket("127.0.0.1", server.localPort).use { assertEquals(on, CastLauncher.awake(it, 5_000), status) }
+            tv.join()
+        }
+    }
 }

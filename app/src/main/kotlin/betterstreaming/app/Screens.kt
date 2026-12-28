@@ -52,8 +52,29 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     // Ein Code gehört meist zum gewählten Gerät, das sich nicht von selbst koppeln ließ.
     val candidate = ui.selected.singleOrNull()?.takeIf { it.kind == Tv.Kind.DIAL }
     var forCandidate by remember(candidate?.key) { mutableStateOf(candidate != null) }
-    LaunchedEffect(Unit) { remote.search() }
+    var others by remember { mutableStateOf(false) }
+    // Solange die Auswahl offen ist: Ein gerade eingeschalteter Fernseher taucht von selbst auf.
+    LaunchedEffect(Unit) { while (true) { remote.search(); delay(12_000) } }
     renaming?.let { RenameDialog(it, { name -> remote.rename(it, name); renaming = null }) { renaming = null } }
+    val row: @Composable (Tv) -> Unit = { tv ->
+        val on = ui.selected.any { it.key == tv.key }
+        val row = if (multi) Modifier.toggleable(on, role = Role.Checkbox) {
+            remote.select(if (it) ui.selected + tv else ui.selected.filter { s -> s.key != tv.key })
+        } else Modifier.selectable(on, role = Role.RadioButton) { remote.select(listOf(tv)); onClose() }
+        ListItem(
+            headlineContent = { Text(tv.title) },
+            supportingContent = {
+                val link = ui.links[tv.key]
+                val account = "mit deinem YouTube-Konto".takeIf { link?.signedIn == true }
+                val text = listOfNotNull(tv.type.takeIf { it != tv.title }, account, "aus".takeIf { ui.on[tv.key] == false }).joinToString(", ")
+                if (text.isNotEmpty()) Text(text)
+            },
+            trailingContent = { IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") } },
+            leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = row,
+        )
+    }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
             Text("Abspielen auf", style = MaterialTheme.typography.titleLarge)
@@ -74,26 +95,8 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 }
                 Switch(multi, onCheckedChange = null)
             }
-            if (ui.searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
-            ui.tvs.forEach { tv ->
-                val on = ui.selected.any { it.key == tv.key }
-                val row = if (multi) Modifier.toggleable(on, role = Role.Checkbox) {
-                    remote.select(if (it) ui.selected + tv else ui.selected.filter { s -> s.key != tv.key })
-                } else Modifier.selectable(on, role = Role.RadioButton) { remote.select(listOf(tv)); onClose() }
-                ListItem(
-                    headlineContent = { Text(tv.title) },
-                    supportingContent = {
-                        val link = ui.links[tv.key]
-                        val account = "mit deinem YouTube-Konto".takeIf { link?.signedIn == true }
-                        val text = listOfNotNull(tv.type.takeIf { it != tv.title }, account).joinToString(", ")
-                        if (text.isNotEmpty()) Text(text)
-                    },
-                    trailingContent = { IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") } },
-                    leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = row,
-                )
-            }
+            if (ui.searching && ui.active.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+            ui.active.forEach { row(it) }
             if (multi) ListItem(
                 headlineContent = { Text("Dieses Handy") },
                 supportingContent = { Text(if (ui.selected.isEmpty()) "Erst einen Fernseher ankreuzen" else "Läuft mit dem Fernseher mit") },
@@ -101,6 +104,16 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
             )
+            if (!ui.searching && ui.tvs.isNotEmpty() && ui.active.isEmpty()) Text("Gerade ist kein Gerät an.", Modifier.padding(vertical = 12.dp))
+            // Ausgeschaltetes bleibt erreichbar: Ein Chromecast kann den Fernseher selbst einschalten.
+            val off = ui.inactive.filter { ui.on[it.key] == false }
+            if (off.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().clickable { others = !others }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ausgeschaltet: ${off.size}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(if (others) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (others) "Einklappen" else "Aufklappen")
+                }
+                if (others) off.forEach { row(it) }
+            }
             if (!ui.searching && ui.tvs.isEmpty()) Text("Nichts gefunden. Ist das Handy im selben WLAN?", Modifier.padding(vertical = 12.dp))
             if (multi) Button(onClose, Modifier.fillMaxWidth().height(56.dp), enabled = ui.selected.isNotEmpty()) {
                 val count = ui.selected.size + if (ui.withPhone) 1 else 0

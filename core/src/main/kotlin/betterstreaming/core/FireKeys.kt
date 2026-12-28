@@ -13,6 +13,9 @@ class FireKeys(private val shell: (String) -> String) {
     /** Ein oder aus, je nachdem, was gerade gilt. */
     fun power() = press(if ("mWakefulness=Awake" in shell("dumpsys power | grep mWakefulness=")) Key.SLEEP else Key.WAKE)
 
+    /** Bildschirmschoner zählt als an. */
+    fun asleep() = "mWakefulness=Asleep" in shell("dumpsys power | grep mWakefulness=")
+
     /** Landet in einer Shell: nur Buchstaben, Ziffern und harmlose Zeichen. Umlaute kann Android hier nicht, aus ä wird a. */
     fun type(text: String) {
         val plain = Normalizer.normalize(text.replace("ß", "ss"), Normalizer.Form.NFD).filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in " .,-_@:" }.trim()

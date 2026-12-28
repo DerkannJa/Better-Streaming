@@ -71,6 +71,26 @@ object CastLauncher {
         }
     }
 
+    /** Ob der Fernseher am Chromecast an ist. Der Chromecast selbst läuft immer; meldet er nichts dazu, gilt er als an. */
+    fun awake(host: String, port: Int = 8009): Boolean = tls(host, port).use { awake(it, 4_000) }
+
+    internal fun awake(socket: Socket, timeoutMs: Int): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        val input = DataInputStream(socket.getInputStream().buffered())
+        for ((namespace, json) in listOf(CONNECTION to """{"type":"CONNECT"}""", RECEIVER to """{"type":"GET_STATUS","requestId":1}""")) {
+            socket.getOutputStream().apply { write(frame(encode(Message("sender-0", PLATFORM, namespace, json)))); flush() }
+        }
+        while (true) {
+            val left = (deadline - System.nanoTime()) / 1_000_000
+            if (left <= 0) throw SocketTimeoutException("Chromecast antwortet nicht")
+            socket.soTimeout = left.toInt().coerceAtLeast(1)
+            val size = input.readInt()
+            if (size !in 0..65_536) throw IOException("Ungültige Antwort vom Chromecast")
+            val json = runCatching { JSONObject(decode(ByteArray(size).also(input::readFully)).payload) }.getOrNull() ?: continue
+            if (json.optString("type") == "RECEIVER_STATUS") return json.optJSONObject("status")?.optBoolean("isStandBy") != true
+        }
+    }
+
     private fun tls(host: String, port: Int): Socket {
         // Chromecasts zeigen selbst signierte Zertifikate, die sich nicht gegen System-CAs prüfen lassen.
         // Gilt nur für diese Verbindung im Heimnetz; hier werden keine Zugangsdaten übertragen.

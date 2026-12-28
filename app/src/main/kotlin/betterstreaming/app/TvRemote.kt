@@ -96,6 +96,8 @@ data class RemoteUi(
     /** Multishare schließt dieses Handy ein. Gilt nur bis zum Beenden der App, nie stillschweigend beim nächsten Start. */
     val withPhone: Boolean = false,
     val searching: Boolean = false,
+    /** Je Gerät, ob es gerade an ist; fehlt, solange nicht geprüft. */
+    val on: Map<String, Boolean> = emptyMap(),
     val opening: Boolean = false,
     val notice: Notice? = null,
     /** Was über diese App vorgemerkt wurde. Der Fernseher selbst verrät seine Warteschlange nicht. */
@@ -111,6 +113,9 @@ data class RemoteUi(
     /** Angezeigt wird das erste gewählte Gerät, auf dem etwas läuft. */
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
+    /** Für die Auswahl: was an ist, dazu das schon Gewählte, damit es sich abwählen lässt. */
+    val active: List<Tv> get() = tvs.filter { on[it.key] == true || selected.any { s -> s.key == it.key } }
+    val inactive: List<Tv> get() = tvs - active.toSet()
     val busy: Boolean get() = opening || selected.any { links[it.key]?.busy == true }
     val names: String get() = (selected.map { it.title } + listOfNotNull("Handy".takeIf { withPhone })).joinToString(" + ")
 }
@@ -287,6 +292,7 @@ class TvRemote(private val app: Context) {
         try {
             if (line?.first != tv.host) { closeLine(); line = tv.host to Dadb.create(tv.host, 5555, adbKey(), 3_000, 45_000) }
             FireKeys { line!!.second.shell(it).allOutput }.action()
+            trusted(tv)
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Fernbedienung ${tv.title}", e)
             closeLine()
@@ -395,7 +401,26 @@ class TvRemote(private val app: Context) {
     private fun <T> fireTv(tv: Tv, block: ((String) -> String) -> T): T {
         val host = java.net.URI(tv.address).host
         // Langes Zeitlimit: Beim ersten Mal wartet der Fire TV auf die Bestätigung mit der Fernbedienung.
-        return Dadb.create(host, 5555, adbKey(), 3_000, 45_000).use { adb -> block { adb.shell(it).allOutput } }
+        return Dadb.create(host, 5555, adbKey(), 3_000, 45_000).use { adb -> block { adb.shell(it).allOutput } }.also { trusted(tv) }
+    }
+
+    /** Ohne frühere Freigabe würde schon eine Nachfrage am Fernseher aufgehen; geprüft wird per ADB deshalb nur danach. */
+    private fun trusted(tv: Tv) { if (!prefs.getBoolean("adb:${tv.key}", false)) prefs.edit().putBoolean("adb:${tv.key}", true).apply() }
+
+    /** Prüft im Hintergrund, ob das Gerät an ist. Startet und weckt nichts. */
+    private fun check(tv: Tv) {
+        thread(isDaemon = true) {
+            val on = runCatching { isOn(tv) }.onFailure { Log.i("BetterStreaming", "${tv.title} antwortet nicht: $it") }.getOrDefault(false)
+            // Eine Prüfung der alten Adresse darf die neue nicht überschreiben.
+            state.update { now -> if (now.tvs.any { it.key == tv.key && it.address == tv.address }) now.copy(on = now.on + (tv.key to on)) else now }
+        }
+    }
+
+    private fun isOn(tv: Tv): Boolean = when (tv.kind) {
+        Tv.Kind.CAST -> CastLauncher.awake(tv.address.substringBeforeLast(':'), tv.address.substringAfterLast(':').toInt())
+        Tv.Kind.CODE -> LoungeClient("Better Streaming", deviceId()).isOnline(tv.screenId)
+        Tv.Kind.DIAL -> DialFinder.reachable(DialFinder.Device(tv.name, tv.address)) &&
+            !(prefs.getBoolean("adb:${tv.key}", false) && runCatching { Dadb.create(tv.host, 5555, adbKey(), 2_000, 4_000).use { adb -> FireKeys { adb.shell(it).allOutput }.asleep() } }.getOrDefault(false))
     }
 
     @Synchronized
@@ -411,6 +436,7 @@ class TvRemote(private val app: Context) {
     fun search() {
         if (state.value.searching) return
         state.update { it.copy(searching = true) }
+        state.value.tvs.forEach(::check)
         thread(isDaemon = true) {
             runCatching {
                 DialFinder.locations().forEach { url ->
@@ -468,6 +494,7 @@ class TvRemote(private val app: Context) {
         }
         matchLinks()
         save()
+        if (state.value.on[stored.key] != true) state.value.tvs.firstOrNull { it.key == stored.key }?.let(::check)
     }
 
     // --- Speicher ---
