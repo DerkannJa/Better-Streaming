@@ -125,8 +125,7 @@ class ResumeList(
 }
 
 /** Verlauf des aktiven Netflix-Profils. [art]: Bildadressen je Titel. */
-class NetflixHistory(val rows: JSONArray, val art: JSONObject) {
-    val latest get() = rows.optJSONObject(0)?.let { r -> r.optString("seriesTitle").ifEmpty { r.optString("title") } }
+class NetflixHistory(val rows: JSONArray, val art: JSONObject, val latest: String? = null) {
     internal fun data(): JSONObject = JSONObject().put("rows", rows).put("art", art)
 }
 
@@ -160,7 +159,7 @@ internal object NetflixPage {
     internal fun parse(text: String): NetflixHistory? {
         val data = JSONObject(text)
         if (data.has("error")) throw LoungeException("Netflix: ${data.getString("error").take(80)}")
-        return data.optJSONArray("rows")?.let { NetflixHistory(it, data.optJSONObject("art") ?: JSONObject()) }
+        return data.optJSONArray("rows")?.let { NetflixHistory(it, data.optJSONObject("art") ?: JSONObject(), data.optString("latest").ifEmpty { null }) }
     }
 
     /** Lädt die Seite unsichtbar. Blockiert, nicht auf dem Hauptthread aufrufen. */
@@ -187,39 +186,64 @@ internal object NetflixPage {
         flush()
     }
 
-    /** Wartet, bis die Seite ihre eigenen Angaben geladen hat, und fragt dann den Verlauf des aktiven Profils ab. */
+    /** Wartet, bis die Seite ihre eigenen Angaben geladen hat, und fragt dann den Verlauf des aktiven Profils ab. Lehnt Netflix das ab, zählt, was die Seite anzeigt. */
     private const val SCRIPT = """
 (() => {
   if (window.top !== window) return;
   const wait = ms => new Promise(f => setTimeout(f, ms)), tell = m => netflixVerlauf.postMessage(JSON.stringify(m));
   if (/\/login|\/logout/i.test(location.pathname)) { tell({}); return; }
   const models = () => { try { return window.netflix.reactContext.models; } catch (e) { return null; } };
+  const json = async path => { try { const r = await fetch(path, { credentials: 'same-origin' }); return r.ok ? await r.json() : r.status; } catch (e) { return 0; } };
+  // Folgen heißen auf der Seite „Serie: Staffel: "Folge"“.
+  const shown = async () => {
+    for (let n = 0; n < 60; n++) {
+      const links = [...document.querySelectorAll('a[href*="/title/"]')].map(a => [(a.getAttribute('href').match(/\/title\/(\d+)/) || [])[1], a.textContent.trim()]).filter(x => x[0] && x[1]);
+      if (links.length) return links.map(([id, title]) => {
+        const m = title.match(/^(.*?): *["„“”«](.*)["„“”»]$/);
+        return { id, series: '', group: m ? m[1] : '', title: m ? m[1] : title, season: '', episode: m ? m[2] : '', at: 0, of: 0 };
+      });
+      await wait(250);
+    }
+    return [];
+  };
   const run = async () => {
+    // Startseite und Profilwahl zeigen keinen Verlauf.
+    if (/^(\/[a-z]{2}(-[a-z]{2})?)?\/?$|\/(browse|title|watch|ProfilesGate|SwitchProfile)/i.test(location.pathname)) return;
     let m = null;
     for (let n = 0; n < 80 && !((m = models()) && m.userInfo && m.userInfo.data); n++) await wait(250);
-    if (!m || !m.userInfo || !m.userInfo.data) throw new Error('Seite nicht lesbar');
-    const me = m.userInfo.data;
-    if (!me.membershipStatus || me.membershipStatus === 'ANONYMOUS') { tell({}); return; }
-    const build = m.serverDefs && m.serverDefs.data && m.serverDefs.data.BUILD_IDENTIFIER;
-    let r = null;
-    for (const b of [build, 'mre']) {
-      if (!b) continue;
-      r = await fetch('/api/shakti/' + encodeURIComponent(b) + '/viewingactivity?pg=0&pgSize=100' + (me.guid ? '&guid=' + encodeURIComponent(me.guid) : ''), { credentials: 'same-origin' });
-      if (r.ok) break;
+    const me = m && m.userInfo && m.userInfo.data;
+    if (me && (!me.membershipStatus || me.membershipStatus === 'ANONYMOUS')) { tell({}); return; }
+    const build = m && m.serverDefs && m.serverDefs.data && m.serverDefs.data.BUILD_IDENTIFIER, key = v => encodeURIComponent(v);
+    let raw = null, status = 0;
+    for (const b of me ? [build, 'mre'] : []) {
+      if (!b || raw) continue;
+      const a = await json('/api/shakti/' + key(b) + '/viewingactivity?pg=0&pgSize=100' + (me.guid ? '&guid=' + key(me.guid) : '') + (me.authURL ? '&authURL=' + key(me.authURL) : ''));
+      if (a && a.viewedItems) raw = a.viewedItems.map(v => ({ id: String(v.movieID || ''), series: v.series ? String(v.series) : '', seriesTitle: v.seriesTitle || '',
+        title: v.title || v.videoTitle || '', season: v.seasonDescriptor || '', episode: v.episodeTitle || '', at: v.bookmark || 0, of: v.duration || 0 }));
+      else status = a;
     }
-    if (!r || !r.ok) throw new Error('Antwort ' + (r ? r.status : 'fehlt'));
-    const rows = ((await r.json()).viewedItems || []).map(v => ({ id: String(v.movieID || ''), series: v.series ? String(v.series) : '', seriesTitle: v.seriesTitle || '',
-      title: v.title || v.videoTitle || '', season: v.seasonDescriptor || '', episode: v.episodeTitle || '', at: v.bookmark || 0, of: v.duration || 0 }));
-    const art = {}, ids = [...new Set(rows.map(v => v.series || v.id))].slice(0, 20);
-    await Promise.race([wait(8000), Promise.all(ids.map(async id => {
-      try {
-        const v = (await (await fetch('/nq/website/memberapi/release/metadata?movieid=' + encodeURIComponent(id), { credentials: 'same-origin' })).json()).video || {};
-        const all = [].concat(v.artwork || [], v.storyart || [], v.boxart || []).filter(a => a && a.url);
-        const best = all.find(a => a.w >= 300 && a.w > a.h) || all[0];
-        if (best) art[id] = best.url;
-      } catch (e) {}
+    if (!raw) raw = await shown();
+    if (!raw.length && status) throw new Error('Antwort ' + status);
+    const seen = new Set(), first = raw.filter(v => { const k = v.series || v.group || v.id; return seen.has(k) ? false : seen.add(k); }).slice(0, 20);
+    const art = {}, rows = first.map(v => v.group ? { ...v, series: 'x' + v.id, seriesTitle: v.group } : v);
+    await Promise.race([wait(12000), Promise.all(first.map(async (row, n) => {
+      let v = null;
+      for (const b of ['release', build]) if (b && !v) { const a = await json('/nq/website/memberapi/' + key(b) + '/metadata?movieid=' + key(row.series || row.id)); v = a && a.video; }
+      if (!v || !v.id) return;
+      const all = [].concat(v.artwork || [], v.storyart || [], v.boxart || []).filter(a => a && a.url), best = all.find(a => a.w >= 300 && a.w > a.h) || all[0];
+      if (best) art[v.id] = best.url;
+      const mark = x => (x.bookmark && x.bookmark.offset > 0 ? x.bookmark.offset : 0), over = x => x.runtime > 0 && mark(x) >= x.runtime * 0.9;
+      const list = [].concat(...(v.seasons || []).map(s => (s.episodes || []).map(e => ({ ...e, id: e.id || e.episodeId, season: s.longName || s.title || '' }))));
+      if (!list.length) { rows[n] = v.type === 'show' ? rows[n] : mark(v) && !over(v) ? { id: String(v.id), series: '', title: v.title || row.title, at: mark(v), of: v.runtime || 0, exact: true } : null; return; }
+      let at = list.findIndex(e => e.id === v.currentEpisode);
+      if (at < 0) at = list.findIndex(e => String(e.id) === row.id);
+      if (at < 0) return;
+      if (over(list[at])) at++;
+      const e = list[at];
+      // Alles gesehen: nichts zum Weiterschauen.
+      rows[n] = e ? { id: String(e.id), series: String(v.id), seriesTitle: v.title || row.seriesTitle || row.group, title: '', season: e.season, episode: (e.seq ? 'Folge ' + e.seq + (e.title ? ': ' : '') : '') + (e.title || ''), at: mark(e), of: e.runtime || 0, exact: true } : null;
     }))]);
-    tell({ rows, art });
+    tell({ rows: rows.filter(Boolean), art, latest: raw.length ? raw[0].seriesTitle || raw[0].group || raw[0].title : '' });
   };
   run().catch(e => tell({ error: String(e.message || e) }));
 })();
@@ -296,7 +320,7 @@ private fun NetflixLogin(onDone: (NetflixHistory) -> Unit, onClose: () -> Unit) 
             problem?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
             if (web != null) AndroidView({ web }, Modifier.weight(1f).fillMaxWidth().clipToBounds())
             val now = history
-            if (now == null) Text("Einmal anmelden, danach kommt die Liste von selbst.", Modifier.padding(16.dp))
+            if (now == null) Text("Einmal anmelden, danach kommt die Liste von selbst. Das Lesen dauert ein paar Sekunden.", Modifier.padding(16.dp))
             else Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Zuletzt gesehen: ${now.latest ?: "nichts"}")
                 Button({ onDone(now) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Dieses Profil nehmen") }

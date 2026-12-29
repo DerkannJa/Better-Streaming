@@ -703,4 +703,23 @@ class CoreTest {
         assertEquals(listOf("watch/11", "watch/2", "watch/31"), all.map { it.url.removePrefix("https://www.netflix.com/") }); assertEquals(listOf("title/1", "title/2", "title/31"), all.map { it.page.removePrefix("https://www.netflix.com/") })
         assertEquals("Staffel 1: Lügen", all[0].line); assertEquals("Nächste Folge nach Staffel 2: Drei", all[1].line); assertNull(all[1].progress); assertEquals("https://b/1.jpg", all[0].image)
     }
+
+    @Test fun `Haengende Abfrage bei MyAnimeList wird wiederholt und heisst danach nicht erreichbar`() {
+        val server = java.net.ServerSocket(0); val asked = java.util.Collections.synchronizedList(mutableListOf<String>()); val silent = java.util.concurrent.atomic.AtomicInteger(1); val held = mutableListOf<java.net.Socket>()
+        val answer = """{"id":1,"title":"Alpha"}"""
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) { val c = server.accept(); asked += c.getInputStream().bufferedReader().readLine().substringBefore(' ')
+            if (silent.getAndDecrement() > 0) held += c else c.use { it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.length}\r\nConnection: close\r\n\r\n$answer".toByteArray()) } } } }
+        val url = "http://127.0.0.1:${server.localPort}"; val mal = MyAnimeList("C", url, url, listOf(1, 1), patience = 300); val login = MalLogin("A", "R", Long.MAX_VALUE)
+        assertEquals("Alpha", mal.find(login, 1).name); assertEquals(2, asked.size)
+        silent.set(1); mal.watched(login, Anime(1, "Alpha", null, 0, 12, ""), 3); assertEquals(listOf("PUT", "PUT"), asked.drop(2))
+        silent.set(99); assertEquals(408, assertFailsWith<LoungeException> { mal.find(login, 1) }.httpStatus)
+        // Anmelden nie doppelt.
+        asked.clear(); assertFailsWith<LoungeException> { mal.renew(login) }; assertEquals(listOf("POST"), asked.toList()); server.close(); held.forEach { it.close() }
+    }
+
+    @Test fun `Netflix ohne Stelle heisst fertig, genaue Angaben gelten`() {
+        val rows = org.json.JSONArray("""[{"id":"5","series":"x5","seriesTitle":"Edge","episode":"Dance","at":0,"of":0},{"id":"6","series":"","title":"Ma","at":0,"of":0},{"id":"7","series":"70","seriesTitle":"Neu","season":"Staffel 1","episode":"Folge 3: C","at":0,"of":1500,"exact":true}]""")
+        val all = Resume.netflix(rows, org.json.JSONObject())
+        assertEquals(listOf("Edge" to "Zuletzt: Dance", "Neu" to "Staffel 1: Folge 3: C"), all.map { it.title to it.line }); assertEquals("https://www.netflix.com/watch/7", all[1].url); assertEquals("https://www.netflix.com/title/5", all[0].page)
+    }
 }

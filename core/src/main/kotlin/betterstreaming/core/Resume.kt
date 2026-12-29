@@ -24,19 +24,21 @@ data class Resume(val service: Service, val title: String, val line: String, val
             Resume(Service.CRUNCHYROLL, name, line, image(r.text("image")), share(r.optDouble("at", 0.0), r.optDouble("of", 0.0)), url, if (ID.matches(series)) "https://www.crunchyroll.com/series/$series" else url)
         }.distinctBy { it.page }.take(MOST)
 
-        /** Netflix nennt nur den Verlauf, neueste zuerst: je Serie zählt der jüngste Eintrag, fertige Filme fallen weg. */
+        /** Netflix nennt nur den Verlauf, neueste zuerst: je Serie zählt der jüngste Eintrag, fertige Filme fallen weg. „exact“: Folge und Stelle kommen vom Titel selbst und stimmen schon. */
         fun netflix(rows: JSONArray, art: JSONObject): List<Resume> = rows.objects().mapNotNull { r ->
             val id = r.text("id"); val series = r.text("series").takeIf { ID.matches(it) && it != "0" }
             val name = (if (series != null) r.text("seriesTitle") else "").ifEmpty { r.text("title") }
             if (!ID.matches(id) || name.isEmpty()) null else Triple(series ?: id, name, r)
         }.distinctBy { it.first }.mapNotNull { (key, name, r) ->
             val seen = share(r.optDouble("at", 0.0), r.optDouble("of", 0.0)); val show = key != r.text("id")
-            val over = seen != null && seen >= DONE
+            // Fertiges führt der Verlauf oft wieder mit Stelle 0; ohne Stelle ist auch ein Film kein angefangener.
+            val over = !r.optBoolean("exact") && (seen == null || seen >= DONE)
             if (over && !show) return@mapNotNull null
             val episode = if (show) listOf(r.text("season"), r.text("episode")).filter { it.isNotEmpty() }.joinToString(": ") else ""
-            // Die nächste Folge kennt nur Netflix selbst; über die Serie gestartet, macht es dort weiter.
-            Resume(Service.NETFLIX, name, if (over) "Nächste Folge nach $episode".takeIf { episode.isNotEmpty() } ?: "Nächste Folge" else episode, image(art.text(key)), seen.takeIf { !over },
-                "https://www.netflix.com/watch/" + if (over) key else r.text("id"), "https://www.netflix.com/title/$key")
+            // „x“ davor: Die Seite nennt nur die Folge, nicht die Serie. Sonst macht Netflix über die Serie gestartet an der richtigen Folge weiter.
+            val unknown = key.startsWith("x"); val target = if (unknown) r.text("id") else key
+            val line = when { !over || episode.isEmpty() -> episode; unknown -> "Zuletzt: $episode"; else -> "Nächste Folge nach $episode" }
+            Resume(Service.NETFLIX, name, line, image(art.text(key)), seen.takeIf { !over }, "https://www.netflix.com/watch/" + if (over) target else r.text("id"), "https://www.netflix.com/title/$target")
         }.take(MOST)
     }
 }

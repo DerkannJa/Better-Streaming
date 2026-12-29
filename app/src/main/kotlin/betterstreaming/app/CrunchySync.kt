@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicLong
 import android.os.SystemClock
@@ -322,7 +323,7 @@ class CrunchySync(
                 else -> "Abgleich nicht möglich (${e.message ?: e.javaClass.simpleName})"
             }
             live.update { it.copy(problem = text, signIn = e is CrunchyLoginException || e is TimeoutException || e is LoungeException && e.httpStatus == null) }
-            if (e is SlowException) later(app)
+            if (e is SlowException || e is IOException && e !is LoungeException) later(app)
             if (e is CrunchyLoginException && !prefs.getBoolean("told", false)) { prefs.edit { putBoolean("told", true) }; tell("Crunchyroll-Abgleich steht", "Bitte einmal neu anmelden.") }
             e is CrunchyLoginException
         } finally { live.update { it.copy(busy = false, step = null) } }

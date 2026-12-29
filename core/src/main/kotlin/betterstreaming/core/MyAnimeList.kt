@@ -1,5 +1,6 @@
 package betterstreaming.core
 
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
@@ -31,7 +32,7 @@ data class Anime(
 }
 
 /** Offizielle Schnittstelle von MyAnimeList, angemeldet auf deren Seite (OAuth mit PKCE, ohne Passwort in der App). */
-class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2", private val pauses: List<Long> = listOf(2_000, 8_000), private val gap: Long = 0) {
+class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2", private val pauses: List<Long> = listOf(2_000, 8_000), private val gap: Long = 0, private val patience: Int = 20_000) {
     /**
      * Seite zum Anmelden. [verifier] braucht danach [login]. Nur die nötigsten Angaben, wie andere Apps sie schicken. Fremde Antworten scheitern am [verifier].
      */
@@ -119,8 +120,11 @@ class MyAnimeList(private val client: String, private val site: String = "https:
 
     /** Bei langen Listen bremst MyAnimeList manchmal; Abfragen warten dann kurz und versuchen es noch einmal. */
     private fun call(method: String, url: String, login: MalLogin?, fields: Map<String, String>? = null): JSONObject {
-        for (wait in if (method == "GET") pauses else emptyList()) {
-            try { return once(method, url, login, fields) } catch (e: LoungeException) { if (e.httpStatus != 429 && e.httpStatus !in 300..399 && e.httpStatus !in 500..599) throw e }
+        // Anmelden (POST) darf nicht doppelt laufen; Eintragen (PUT) setzt feste Werte und schadet auch zweimal nicht.
+        for (wait in if (method != "POST") pauses else emptyList()) {
+            try { return once(method, url, login, fields) } catch (e: LoungeException) {
+                if (e.httpStatus != SILENT && (method != "GET" || e.httpStatus != 429 && e.httpStatus !in 300..399 && e.httpStatus !in 500..599)) throw e
+            }
             Thread.sleep(wait)
         }
         return once(method, url, login, fields)
@@ -135,7 +139,7 @@ class MyAnimeList(private val client: String, private val site: String = "https:
 
     private fun once(method: String, url: String, login: MalLogin?, fields: Map<String, String>?, hops: Int = 0, cookies: String = ""): JSONObject {
         pace()
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000; requestMethod = method; instanceFollowRedirects = false }
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = patience; requestMethod = method; instanceFollowRedirects = false }
         try {
             if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies)
             if (login != null) connection.setRequestProperty("Authorization", "Bearer ${login.access}")
@@ -157,12 +161,16 @@ class MyAnimeList(private val client: String, private val site: String = "https:
             }
             if (status != 200) throw LoungeException("MyAnimeList antwortet mit $status", status)
             return JSONObject(connection.inputStream.reader().use { it.readText() })
+        } catch (e: IOException) {
+            // Eine hängende Abfrage ist kein Grund, alles abzubrechen: wie eine Bremse behandeln.
+            throw e as? LoungeException ?: LoungeException("MyAnimeList antwortet nicht", SILENT)
         } finally { connection.disconnect() }
     }
 
     companion object {
         private const val FIELDS = "num_episodes,alternative_titles,start_date,media_type,status"
         private var next = 0L
+        private const val SILENT = 408
         const val REDIRECT = "betterstreaming://mal"
         fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(50).also(SecureRandom()::nextBytes))
     }
