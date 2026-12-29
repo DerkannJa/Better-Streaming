@@ -1,0 +1,66 @@
+package betterstreaming.core
+
+import java.text.Normalizer
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Höchste gesehene Folge einer Staffel bei Crunchyroll. [first]: Nummer ihrer ersten Folge, denn manche Staffeln
+ * zählen die vorige weiter; null, wenn unbekannt. [played]: Zeitpunkt, z. B. „2026-12-28T20:15:00Z“.
+ */
+data class Seen(val season: String, val series: String, val title: String, val number: Int, val episode: Int, val played: String, val first: Int?) {
+    val label get() = if (CrunchyMatch.plain(title).let { it.isEmpty() || CrunchyMatch.plain(series) in it }) title.ifBlank { series } else "$series: $title"
+}
+
+/** Ordnet Staffeln von Crunchyroll den Einträgen bei MyAnimeList zu. Im Zweifel lieber gar nicht als falsch. */
+object CrunchyMatch {
+    private val DUB = Regex("""\s*\([^)]*\b(dub|dubbed|sub|subbed)\b[^)]*\)""", RegexOption.IGNORE_CASE)
+    private val ORDINAL = Regex("""\b(\d+)(?:st|nd|rd|th) season\b""")
+    private val BARE = Regex("""season \d+""")
+
+    /** Vergleichsform: ohne Groß- und Kleinschreibung, Akzente, Satzzeichen und Synchronfassung. */
+    fun plain(title: String): String = Normalizer.normalize(DUB.replace(title, ""), Normalizer.Form.NFKD).replace(Regex("\\p{M}"), "").lowercase()
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(ORDINAL) { "season ${it.groupValues[1]}" }.removeSuffix(" season 1")
+
+    /** Suchbegriff bei MyAnimeList; null, wenn Crunchyroll die Staffel nicht eindeutig benennt. */
+    fun query(seen: Seen): String? {
+        val title = plain(seen.title); val series = plain(seen.series)
+        val clean = DUB.replace(seen.title, "").trim()
+        return when {
+            title.isEmpty() || title == series -> seen.series.takeIf { seen.number <= 1 }
+            BARE.matches(title) -> if (title == "season 1") seen.series else "${seen.series} $clean"
+            else -> clean
+        }
+    }
+
+    /** Der passende Eintrag und die dortige Folge, oder null. */
+    fun match(seen: Seen, found: List<Anime>): Pair<Anime, Int>? {
+        val shows = found.distinctBy { it.id }.filter { it.kind in SHOWS }
+        fun named(name: String) = plain(name).let { p -> shows.filter { a -> (a.names + a.name).any { plain(it) == p } } }.singleOrNull()
+        query(seen)?.let(::named)?.let { anime ->
+            // Die erste Staffel zählt ab eins, auch wenn Crunchyroll nicht alle Folgen hat.
+            val first = if (plain(seen.series).let { s -> (anime.names + anime.name).any { plain(it) == s } }) 1 else seen.first ?: if (seen.number <= 1) 1 else return null
+            return (anime to seen.episode - maxOf(first, 1) + 1).takeIf { fits(it.first, it.second, seen) }
+        }
+        // Dauerläufer wie One Piece: bei Crunchyroll in Staffeln zerlegt, bei MyAnimeList ein Eintrag ohne Ende.
+        return named(seen.series)?.takeIf { it.total == 0 && seen.first != null && (seen.number <= 1 || seen.first > 1) }?.let { it to seen.episode }?.takeIf { fits(it.first, it.second, seen) }
+    }
+
+    /** Ob es die Folge dort gibt und sie nicht vor der Erstausstrahlung gesehen wurde. */
+    fun fits(anime: Anime, episode: Int, seen: Seen) = episode >= 1 && (anime.total == 0 || episode <= anime.total) &&
+        (anime.start.isEmpty() || anime.start.take(7) <= seen.played.take(anime.start.length.coerceAtMost(7)))
+
+    private val SHOWS = setOf("tv", "ona", "")
+
+    /** Antwort der Seite: `{"rows":[…],"starts":{…}}`. Halb gesehene Folgen und Extras ohne ganze Nummer fallen weg. */
+    fun read(rows: JSONArray, starts: Map<String, Int>): List<Seen> = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { r ->
+        val season = r.optString("season"); val episode = r.optInt("episode")
+        if (!r.optBoolean("watched") || !ID.matches(season) || episode < 1 || r.optString("series").isBlank()) null
+        else Seen(season, r.getString("series"), r.optString("title"), r.optInt("number", 1), episode, r.optString("played"), starts[season])
+    }.groupBy { it.season }.map { (_, all) -> all.maxBy { it.episode } }
+
+    val ID = Regex("[A-Za-z0-9]{1,40}")
+
+    fun write(seen: Seen): JSONObject = JSONObject().put("season", seen.season).put("series", seen.series).put("title", seen.title).put("number", seen.number)
+        .put("episode", seen.episode).put("played", seen.played).put("watched", true)
+}

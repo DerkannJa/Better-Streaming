@@ -1,0 +1,317 @@
+package betterstreaming.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.webkit.*
+import androidx.core.content.edit
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import androidx.work.*
+import betterstreaming.core.*
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Verlauf eines Profils. [latest]: zuletzt Gesehenes, damit man das Profil wiedererkennt. */
+data class CrunchyHistory(val profile: String, val rows: JSONArray, val starts: Map<String, Int>) {
+    val latest get() = rows.optJSONObject(0)?.let { "${it.optString("series")}, Folge ${it.optInt("episode")}" }
+}
+
+/** Nicht angemeldet. */
+internal class CrunchyLoginException : Exception("Bitte neu bei Crunchyroll anmelden")
+
+/** Vorgemerkte Änderung: [anime] steht danach auf Folge [episode]. */
+data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
+
+/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. */
+data class CrunchyUi(
+    val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null,
+    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(),
+)
+
+/**
+ * Trägt auf Crunchyroll gesehene Folgen bei MyAnimeList ein, egal auf welchem Gerät sie liefen. Zählt nur hoch,
+ * fasst abgeschlossene Einträge nicht an und fragt, wenn eine Staffel nicht eindeutig ist.
+ */
+class CrunchySync(private val app: Context, private val anime: AnimeList, private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) }) {
+    private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
+    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = loadOpen()))
+    val ui: StateFlow<CrunchyUi> = live.asStateFlow()
+
+    fun connect(history: CrunchyHistory) {
+        prefs.edit { putString("profile", history.profile) }
+        live.update { it.copy(connected = true, problem = null) }
+        start()
+    }
+
+    fun disconnect() {
+        prefs.edit { clear() }
+        live.value = CrunchyUi()
+        CrunchyPage.signOut()
+    }
+
+    /** Beim Öffnen der Seite, falls der letzte Abgleich etwas her ist. */
+    fun refresh() { if (live.value.connected && !live.value.busy && live.value.plan.isEmpty() && System.currentTimeMillis() - live.value.last > 10 * 60_000) start() }
+    fun start() { thread(isDaemon = true) { sync() } }
+
+    /** Blockiert. Gibt false zurück, wenn es sich lohnt, es bald noch einmal zu versuchen. */
+    @Synchronized
+    fun sync(): Boolean {
+        if (!live.value.connected || !anime.ui.value.connected) return true
+        return guarded {
+            val agreed = prefs.getBoolean("agreed", false)
+            val starts = prefs.all.filterKeys { it.startsWith("start:") }.entries.associate { it.key.removePrefix("start:") to it.value as Int }
+            val history = fetch(starts.keys, !agreed)
+            if (history.profile != prefs.getString("profile", "")) throw LoungeException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
+            prefs.edit { history.starts.forEach { (season, first) -> putInt("start:$season", first) } }
+            val news = CrunchyMatch.read(history.rows, starts + history.starts).filter { it.episode > prefs.getInt("done:${it.season}", 0) && prefs.getString("rule:${it.season}", "") != IGNORE }
+            work(news, agreed)
+            val now = System.currentTimeMillis()
+            prefs.edit { putLong("last", now) }
+            live.update { it.copy(last = now) }
+        }
+    }
+
+    private fun work(news: List<Seen>, agreed: Boolean) {
+        val plan = mutableListOf<CrunchyChange>(); val open = mutableListOf<Seen>()
+        for (seen in news) {
+            val (entry, episode) = locate(seen) ?: run { open += seen; null } ?: continue
+            if (entry.status == "completed" || entry.watched >= episode) { done(seen); continue }
+            // Zwei Fassungen derselben Staffel (Original und Synchro) sind eine Änderung.
+            val twin = plan.indexOfFirst { it.anime.id == entry.id }
+            if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
+        }
+        if (agreed) write(plan) else live.update { it.copy(plan = plan) }
+        if (!agreed && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
+        val before = live.value.open.map { it.season }.toSet()
+        // Was im kurzen Verlauf nicht mehr steht, bleibt trotzdem offen.
+        val still = live.value.open.filter { old -> news.none { it.season == old.season } && old.episode > prefs.getInt("done:${old.season}", 0) }
+        keepOpen(open + still)
+        val fresh = open.filter { it.season !in before }
+        if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
+    }
+
+    private fun locate(seen: Seen): Pair<Anime, Int>? {
+        prefs.getString("rule:${seen.season}", null)?.let { rule ->
+            val (id, shift) = rule.split(':').map { it.toInt() }
+            val entry = anime.use { find(it, id) }
+            return (entry to seen.episode - shift).takeIf { CrunchyMatch.fits(entry, seen.episode - shift, seen) }
+        }
+        for (text in listOfNotNull(CrunchyMatch.query(seen), seen.series).distinct()) {
+            if (text.length < 3) continue
+            CrunchyMatch.match(seen, anime.use { search(it, text) })?.let { return it }
+        }
+        return null
+    }
+
+    private fun write(plan: List<CrunchyChange>) {
+        plan.forEach { change ->
+            // Frischer Stand, damit nichts zurückfällt, was inzwischen woanders eingetragen wurde.
+            anime.use { login -> find(login, change.anime.id).let { if (it.status != "completed" && it.watched < change.episode) watched(login, it, change.episode) } }
+            done(change.seen)
+        }
+        if (plan.isNotEmpty()) anime.refresh()
+    }
+
+    private fun done(seen: Seen) = prefs.edit { putInt("done:${seen.season}", seen.episode) }
+
+    /** Stimmt der Vorschau zu; ab dann läuft alles von selbst. */
+    fun agree() = background {
+        write(live.value.plan)
+        prefs.edit { putBoolean("agreed", true) }
+        live.update { it.copy(plan = emptyList()) }
+    }
+
+    /** Diese Staffel künftig nicht abgleichen. */
+    fun ignore(seen: Seen) {
+        prefs.edit { putString("rule:${seen.season}", IGNORE) }
+        live.update { ui -> ui.copy(plan = ui.plan.filter { it.seen.season != seen.season }) }
+        keepOpen(live.value.open.filter { it.season != seen.season })
+    }
+
+    /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. */
+    fun assign(seen: Seen, entry: Anime, episode: Int) = background {
+        prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - episode}") }
+        write(listOf(CrunchyChange(seen, entry, episode)))
+        keepOpen(live.value.open.filter { it.season != seen.season })
+    }
+
+    private fun background(block: () -> Unit) { thread(isDaemon = true) { synchronized(this) { guarded(block) } } }
+
+    private fun guarded(block: () -> Unit): Boolean {
+        live.update { it.copy(busy = true, problem = null) }
+        return try {
+            block()
+            prefs.edit { remove("told") }
+            true
+        } catch (e: Exception) {
+            Log.w("BetterStreaming", "Crunchyroll-Abgleich", e)
+            val text = when (e) {
+                is CrunchyLoginException -> e.message
+                is TimeoutException -> "Crunchyroll antwortet nicht"
+                else -> "Abgleich nicht möglich (${e.message ?: e.javaClass.simpleName})"
+            }
+            live.update { it.copy(problem = text) }
+            if (e is CrunchyLoginException && !prefs.getBoolean("told", false)) { prefs.edit { putBoolean("told", true) }; tell("Crunchyroll-Abgleich steht", "Bitte einmal neu anmelden.") }
+            e is CrunchyLoginException
+        } finally { live.update { it.copy(busy = false) } }
+    }
+
+    private fun tell(title: String, text: String) = Updates.tell(app, title, text, Intent(Watchlist.OPEN), id = title.hashCode(), channel = "Crunchyroll-Abgleich")
+
+    private fun keepOpen(open: List<Seen>) {
+        prefs.edit { putString("open", JSONArray(open.map(CrunchyMatch::write)).toString()) }
+        live.update { it.copy(open = open) }
+    }
+    private fun loadOpen() = runCatching { CrunchyMatch.read(JSONArray(prefs.getString("open", "[]")), emptyMap()) }.getOrDefault(emptyList())
+
+    companion object {
+        private const val IGNORE = "-"
+
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<CrunchyWorker>(3, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("crunchyroll", ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+    }
+}
+
+class CrunchyWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        val sync = (applicationContext as StreamingApp).crunchy
+        // Solange die Vorschau wartet, gibt es nichts zu tun.
+        if (sync.ui.value.plan.isNotEmpty()) return Result.success()
+        return if (sync.sync() || runAttemptCount >= 2) Result.success() else Result.retry()
+    }
+}
+
+/** Liest den Verlauf auf crunchyroll.com. Der Zugangsschlüssel bleibt in der Seite, die App bekommt nur Titel und Folgen. */
+internal object CrunchyPage {
+    const val URL = "https://www.crunchyroll.com/history"
+    private val ORIGIN = setOf("https://www.crunchyroll.com")
+    val available get() = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    /** [onHistory] kommt nach jeder Anmeldung und jedem Profilwechsel, null heißt: nicht angemeldet. */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun prepare(web: WebView, known: Set<String>, all: Boolean, onHistory: (Result<CrunchyHistory?>) -> Unit) = web.run {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = true
+        WebViewCompat.addWebMessageListener(this, "crunchy", ORIGIN) { _, message, _, main, _ -> if (main) onHistory(runCatching { parse(message.data.orEmpty()) }) }
+        WebViewCompat.addDocumentStartJavaScript(this, script(known, all), ORIGIN)
+    }
+
+    internal fun parse(text: String): CrunchyHistory? {
+        val data = JSONObject(text)
+        if (data.has("error")) throw LoungeException("Crunchyroll: ${data.getString("error").take(80)}")
+        val profile = data.optString("profile").ifEmpty { return null }
+        val starts = data.getJSONObject("starts")
+        return CrunchyHistory(profile, data.getJSONArray("rows"), starts.keys().asSequence().filter(CrunchyMatch.ID::matches).associateWith(starts::getInt))
+    }
+
+    /** Lädt die Seite unsichtbar. Blockiert, nicht auf dem Hauptthread aufrufen. */
+    fun read(context: Context, known: Set<String>, all: Boolean): CrunchyHistory {
+        check(available) { "Bitte „Android System WebView“ aktualisieren" }
+        val answer = CompletableFuture<CrunchyHistory>()
+        val main = Handler(Looper.getMainLooper())
+        var web: WebView? = null
+        var anonymous = false
+        main.post {
+            try {
+                web = WebView(context).apply {
+                    measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+                    layout(0, 0, 1080, 1920)
+                    prepare(this, known, all) { r -> r.onSuccess { if (it != null) answer.complete(it) else anonymous = true }.onFailure(answer::completeExceptionally) }
+                    webViewClient = CrunchyClient()
+                    loadUrl(URL)
+                }
+            } catch (e: Exception) { answer.completeExceptionally(e) }
+        }
+        try { return answer.get(if (all) 120 else 60, TimeUnit.SECONDS) } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) {
+            throw if (anonymous) CrunchyLoginException() else e
+        } finally { main.post { web?.destroy() } }
+    }
+
+    fun signOut() = CookieManager.getInstance().run {
+        for (domain in listOf("", "; domain=.crunchyroll.com", "; domain=www.crunchyroll.com")) setCookie("https://www.crunchyroll.com", "etp_rt=; Max-Age=0; path=/$domain")
+        flush()
+    }
+
+    internal fun script(known: Set<String>, all: Boolean) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("PAGES", if (all) "10" else "1")
+
+    /** Hört mit, wenn sich die Seite selbst einen Schlüssel holt, und fragt damit den eigenen Verlauf ab. */
+    private const val SCRIPT = """
+(() => {
+  if (window.top !== window) return;
+  const known = new Set(KNOWN), pages = PAGES;
+  let current = '';
+  const tell = m => crunchy.postMessage(JSON.stringify(m));
+  const plain = window.fetch.bind(window);
+  const run = async token => {
+    if (!token || !token.access_token) return;
+    const profile = token.profile_id || token.account_id;
+    if (!token.account_id) { if (!current) tell({}); return; }
+    if (profile === current) return;
+    current = profile;
+    const get = async path => {
+      const r = await plain(path, { headers: { Authorization: 'Bearer ' + token.access_token } });
+      if (!r.ok) throw new Error('Antwort ' + r.status);
+      return r.json();
+    };
+    try {
+      const rows = [], starts = {};
+      let path = '/content/v2/' + encodeURIComponent(token.account_id) + '/watch-history?page_size=100&locale=en-US';
+      for (let i = 0; i < pages && path; i++) {
+        const answer = await get(path);
+        for (const x of answer.data || []) {
+          const m = x.panel && x.panel.episode_metadata;
+          if (!m || !m.season_id) continue;
+          rows.push({ season: m.season_id, series: m.series_title || '', title: m.season_title || '', number: m.season_number || 1,
+            episode: Number.isInteger(m.episode_number) ? m.episode_number : 0, played: x.date_played || '',
+            watched: !!x.fully_watched || (m.duration_ms > 0 && (x.playhead || 0) * 1000 >= m.duration_ms * 0.85) });
+        }
+        const next = answer.meta && answer.meta.next_page;
+        path = typeof next === 'string' && next.startsWith('/content/') ? next : '';
+      }
+      const seasons = [...new Set(rows.filter(r => r.watched && r.episode && !known.has(r.season)).map(r => r.season))];
+      for (const s of seasons) {
+        try {
+          const numbers = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(s) + '/episodes?locale=en-US')).data || []).map(e => e.episode_number).filter(Number.isInteger);
+          if (numbers.length) starts[s] = Math.min(...numbers);
+        } catch (e) {}
+      }
+      if (current === profile) tell({ profile, rows, starts });
+    } catch (e) { if (current === profile) { current = ''; tell({ error: String(e.message || e) }); } }
+  };
+  const ours = url => { try { const u = new URL(url, location.href); return u.hostname.endsWith('crunchyroll.com') && u.pathname === '/auth/v1/token'; } catch (e) { return false; } };
+  window.fetch = async (...a) => {
+    const r = await plain(...a);
+    if (r.ok && ours(a[0] && a[0].url || a[0])) r.clone().json().then(run, () => {});
+    return r;
+  };
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    if (ours(url)) this.addEventListener('load', () => { try { if (this.status < 300) run(this.responseType === 'json' ? this.response : JSON.parse(this.responseText)); } catch (e) {} });
+    return open.call(this, method, url, ...rest);
+  };
+})();
+"""
+}
+
+/** Bleibt im Netz: Sprünge in andere Apps (z. B. „In der App öffnen“) laufen ins Leere. */
+internal open class CrunchyClient : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "https"
+}

@@ -444,4 +444,61 @@ class StartTest {
         assertNull(application.webCast.ui.value.video)
         assertEquals("Kein Fernseher ausgewählt", application.remote.ui.value.notice?.text)
     }
+
+    /** Nachgebautes MyAnimeList mit veränderlichem Stand. */
+    private class FakeMal(val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
+        val watched = java.util.concurrent.ConcurrentHashMap(mapOf(1 to 4, 2 to 0))
+        private val names = mapOf(1 to "Alpha", 2 to "Beta Final")
+        private fun node(id: Int) = """{"id":$id,"title":"${names[id]}","num_episodes":12,"media_type":"tv","start_date":"2020-01-01"${if (watched[id]!! > 0) ""","my_list_status":{"status":"watching","num_episodes_watched":${watched[id]}}""" else ""}}"""
+        val server = java.net.ServerSocket(0).also { server -> kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { c ->
+            val input = c.getInputStream().bufferedReader(); val first = input.readLine(); var size = 0
+            while (true) { val h = input.readLine(); if (h.isEmpty()) break; if (h.startsWith("content-length:", true)) size = h.substringAfter(':').trim().toInt() }
+            val body = String(CharArray(size) { input.read().toChar() }); val id = Regex("/anime/([0-9]+)").find(first)?.groupValues?.get(1)?.toInt()
+            val answer = when {
+                "token" in first -> """{"access_token":"A","refresh_token":"R","expires_in":9999}"""
+                first.startsWith("PUT") -> { sent += "$id $body"; watched[id!!] = Regex("episodes=([0-9]+)").find(body)!!.groupValues[1].toInt(); "{}" }
+                id != null -> node(id)
+                "q=" in first -> """{"data":[{"node":${node(1)}},{"node":${node(2)}}]}"""
+                else -> """{"data":[]}"""
+            }.toByteArray()
+            c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray() + answer)
+        } } } }
+        val url = "http://127.0.0.1:${server.localPort}"
+    }
+    private fun until(what: () -> Any?, ok: () -> Boolean) { val end = System.nanoTime() + 5_000_000_000; while (!ok() && System.nanoTime() < end) Thread.sleep(10); assertTrue(what().toString(), ok()) }
+
+    @Test fun `Crunchyroll-Abgleich fragt einmal und laeuft dann von selbst`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        fun row(season: String, series: String, title: String, number: Int, episode: Int) = org.json.JSONObject().put("season", season).put("series", series).put("title", title).put("number", number).put("episode", episode).put("played", "2026-12-01").put("watched", true)
+        var profile = "P"; var rows = listOf(row("GA", "Alpha", "Alpha", 1, 6), row("GB", "Beta", "Season 4", 4, 3)); val asked = mutableListOf<Boolean>()
+        fun history() = CrunchyHistory(profile, org.json.JSONArray(rows), mapOf("GA" to 1))
+        val sync = CrunchySync(app, list) { _, all -> asked += all; history() }
+        assertTrue(sync.sync()); assertTrue(asked.isEmpty())
+        sync.connect(history()); until({ sync.ui.value }) { sync.ui.value.last > 0 && !sync.ui.value.busy }
+        // Erst Vorschau, noch nichts geschrieben.
+        assertTrue(mal.sent.isEmpty()); assertEquals(listOf(6), sync.ui.value.plan.map { it.episode }); assertEquals(listOf("GB"), sync.ui.value.open.map { it.season })
+        // Zwischenzeitlich weiter geschaut: nichts fällt zurück.
+        mal.watched[1] = 8
+        sync.agree(); until({ sync.ui.value }) { sync.ui.value.plan.isEmpty() && !sync.ui.value.busy }
+        assertTrue(mal.sent.toString(), mal.sent.isEmpty())
+        rows = listOf(row("GA", "Alpha", "Alpha", 1, 9)); assertTrue(sync.sync())
+        assertEquals(listOf("1 num_watched_episodes=9&status=watching"), mal.sent.toList()); assertEquals(listOf(true, false), asked)
+        // Die offene Staffel bleibt, auch über einen Neustart; einmal zugeordnet zählt sie weiter.
+        assertEquals(listOf("GB"), CrunchySync(app, list) { _, _ -> history() }.ui.value.open.map { it.season })
+        sync.assign(sync.ui.value.open.single(), betterstreaming.core.Anime(2, "Beta Final", null, 0, 12, ""), 1); until({ sync.ui.value }) { sync.ui.value.open.isEmpty() && !sync.ui.value.busy }
+        rows = listOf(row("GB", "Beta", "Season 4", 4, 14)); sync.sync()
+        assertEquals(listOf("2 num_watched_episodes=1&status=watching", "2 num_watched_episodes=12&status=completed"), mal.sent.drop(1))
+        sync.sync(); assertEquals(3, mal.sent.size)
+        // Fremdes Profil wird nicht übernommen.
+        profile = "Q"; rows = listOf(row("GA", "Alpha", "Alpha", 1, 11)); assertFalse(sync.sync()); assertEquals(3, mal.sent.size); assertTrue("anderes Profil" in sync.ui.value.problem!!)
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Antwort der Crunchyroll-Seite`() {
+        assertNull(CrunchyPage.parse("{}")); assertTrue(runCatching { CrunchyPage.parse("""{"error":"Antwort 401"}""") }.isFailure)
+        val h = CrunchyPage.parse("""{"profile":"P","rows":[{"season":"G1","series":"Alpha","episode":3}],"starts":{"G1":1,"a/b":2}}""")!!
+        assertEquals("Alpha, Folge 3", h.latest); assertEquals(mapOf("G1" to 1), h.starts)
+        assertTrue("new Set([\"G1\"]), pages = 10" in CrunchyPage.script(setOf("G1", "\"]);x"), true))
+    }
 }

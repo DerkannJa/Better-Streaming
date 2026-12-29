@@ -11,8 +11,11 @@ import org.json.JSONObject
 /** Anmeldung bei MyAnimeList. [until]: Ablauf in Millisekunden. */
 data class MalLogin(val access: String, val refresh: String, val until: Long)
 
-/** [total]: 0, solange die Folgenzahl offen ist. */
-data class Anime(val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String)
+/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. */
+data class Anime(
+    val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String,
+    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "",
+)
 
 /** Offizielle Schnittstelle von MyAnimeList, angemeldet auf deren Seite (OAuth mit PKCE, ohne Passwort in der App). */
 class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2") {
@@ -39,14 +42,16 @@ class MyAnimeList(private val client: String, private val site: String = "https:
     }
 
     fun watching(login: MalLogin): List<Anime> {
-        val list = call("GET", "$api/users/@me/animelist?status=watching&sort=list_updated_at&limit=100&nsfw=true&fields=list_status,num_episodes,alternative_titles", login).getJSONArray("data")
+        val list = call("GET", "$api/users/@me/animelist?status=watching&sort=list_updated_at&limit=100&nsfw=true&fields=list_status,$FIELDS", login).getJSONArray("data")
         return (0 until list.length()).map { list.getJSONObject(it) }.map { anime(it.getJSONObject("node"), it.optJSONObject("list_status")) }
     }
 
     fun search(login: MalLogin, text: String): List<Anime> {
-        val list = call("GET", "$api/anime?limit=10&nsfw=true&fields=num_episodes,my_list_status,alternative_titles&q=" + URLEncoder.encode(text.take(64), "UTF-8"), login).getJSONArray("data")
+        val list = call("GET", "$api/anime?limit=10&nsfw=true&fields=my_list_status,$FIELDS&q=" + URLEncoder.encode(text.take(64), "UTF-8"), login).getJSONArray("data")
         return (0 until list.length()).map { list.getJSONObject(it).getJSONObject("node") }.map { anime(it, it.optJSONObject("my_list_status")) }
     }
+
+    fun find(login: MalLogin, id: Int): Anime = call("GET", "$api/anime/$id?fields=my_list_status,$FIELDS", login).let { anime(it, it.optJSONObject("my_list_status")) }
 
     /** Trägt die gesehenen Folgen ein; mit der letzten wird der Anime abgeschlossen. */
     fun watched(login: MalLogin, anime: Anime, episodes: Int): Anime {
@@ -59,6 +64,13 @@ class MyAnimeList(private val client: String, private val site: String = "https:
     private fun anime(node: JSONObject, status: JSONObject?) = Anime(
         node.getInt("id"), node.optJSONObject("alternative_titles")?.optString("en")?.ifEmpty { null } ?: node.getString("title"),
         node.optJSONObject("main_picture")?.optString("medium"), status?.optInt("num_episodes_watched") ?: 0, node.optInt("num_episodes"), status?.optString("status").orEmpty(),
+        buildSet {
+            add(node.getString("title"))
+            val more = node.optJSONObject("alternative_titles") ?: return@buildSet
+            more.optString("en").ifEmpty { null }?.let(::add)
+            more.optJSONArray("synonyms")?.let { list -> (0 until list.length()).forEach { add(list.getString(it)) } }
+        },
+        node.optString("start_date"), node.optString("media_type"),
     )
 
     private fun call(method: String, url: String, login: MalLogin?, fields: Map<String, String>? = null): JSONObject {
@@ -77,6 +89,7 @@ class MyAnimeList(private val client: String, private val site: String = "https:
     }
 
     companion object {
+        private const val FIELDS = "num_episodes,alternative_titles,start_date,media_type"
         const val REDIRECT = "betterstreaming://mal"
         fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(50).also(SecureRandom()::nextBytes))
     }

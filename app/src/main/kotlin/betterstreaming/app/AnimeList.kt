@@ -60,6 +60,9 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
         live.update { old -> old.copy(list = if (now.status == "completed") old.list.filter { it.id != now.id } else listOf(now) + old.list.filter { it.id != now.id }) }
     }
 
+    /** Für den Abgleich: blockiert und wirft bei Fehlern. */
+    internal fun <T> use(block: MyAnimeList.(MalLogin) -> T): T = make(client).block(login())
+
     fun search(text: String): List<Anime> = make(client).search(login(), text)
 
     fun disconnect() { prefs.edit().remove("access").remove("refresh").remove("until").apply(); live.value = AnimeUi() }
@@ -100,7 +103,8 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
         if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
         else if (ui.list.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
         ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
-        if (ui.connected) TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Verbindung trennen") }
+        if (ui.connected) CrunchySection(LocalContext.current.applicationContext.let { (it as StreamingApp).crunchy })
+        if (ui.connected) TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") }
     }
     if (setup) MalSetup(anime, { login = it }) { setup = false }
     login?.let { url -> MalLoginPage(url, { login = null; anime.finish(it) }) { login = null } }
@@ -141,8 +145,8 @@ private fun MalSetup(anime: AnimeList, onLogin: (String) -> Unit, onClose: () ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddAnime(anime: AnimeList, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-    var text by remember { mutableStateOf("") }
+internal fun AddAnime(anime: AnimeList, start: String = "", title: String = "Anime suchen", onPick: (Anime) -> Unit = { anime.watched(it, it.watched) }, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    var text by remember { mutableStateOf(start) }
     var found by remember { mutableStateOf(emptyList<Anime>()) }
     var status by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(text) {
@@ -151,11 +155,11 @@ private fun AddAnime(anime: AnimeList, onClose: () -> Unit) = ModalBottomSheet(o
         withContext(Dispatchers.IO) { runCatching { anime.search(text.trim()) } }.onSuccess { found = it; status = if (it.isEmpty()) "Nichts gefunden" else null }.onFailure { status = "Suche nicht erreichbar" }
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Anime suchen") }, singleLine = true)
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text(title) }, singleLine = true)
         status?.let { Text(it) }
         found.forEach { a ->
-            Row(Modifier.fillMaxWidth().clickable { anime.watched(a, a.watched); onClose() }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(a.name, Modifier.weight(1f)); Icon(Icons.Default.Add, "Als „schaue ich“ eintragen")
+            Row(Modifier.fillMaxWidth().clickable { onPick(a); onClose() }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.name, Modifier.weight(1f)); Icon(Icons.Default.Add, "Auswählen")
             }
         }
     }

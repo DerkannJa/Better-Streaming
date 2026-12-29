@@ -30,12 +30,13 @@ class StreamingApp : Application() {
     val watchlist by lazy { Watchlist(this) }
     val webCast by lazy { WebCast(this, remote) }
     val anime by lazy { AnimeList(this) }
+    val crunchy by lazy { CrunchySync(this, anime) }
 
     override fun onCreate() {
         super.onCreate()
         remote = TvRemote(this)
         Watch(this, remote)
-        if (!BuildConfig.DEBUG) { Updates.schedule(this); Watchlist.schedule(this) }
+        if (!BuildConfig.DEBUG) { Updates.schedule(this); Watchlist.schedule(this); CrunchySync.schedule(this) }
     }
 }
 

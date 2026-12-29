@@ -526,9 +526,40 @@ class CoreTest {
         assertEquals(0, seen.size)
         val login = mal.login("betterstreaming://mal?code=C", verifier)!!
         assertTrue("code=C" in seen.last() && "code_verifier=$verifier" in seen.last())
-        val anime = mal.watching(login).single(); assertEquals(Anime(5, "Frieren", null, 27, 28, "watching"), anime)
+        val anime = mal.watching(login).single(); assertEquals(Anime(5, "Frieren", null, 27, 28, "watching", setOf("Sousou no Frieren", "Frieren")), anime)
         assertEquals("completed", mal.watched(login, anime, 40).status)
         assertEquals("PUT /anime/5/my_list_status Bearer A num_watched_episodes=28&status=completed", seen.last())
         server.stop(0)
+    }
+
+    @Test fun `Crunchyroll-Staffeln sicher zuordnen`() {
+        fun seen(series: String, title: String, number: Int, episode: Int, first: Int? = 1, played: String = "2026-12-01T20:00:00Z") = Seen("S", series, title, number, episode, played, first)
+        fun anime(id: Int, name: String, total: Int, vararg names: String, start: String = "2020-01", kind: String = "tv") = Anime(id, name, null, 0, total, "", names.toSet(), start, kind)
+        val one = anime(1, "Frieren: Beyond Journey's End", 28); val two = anime(2, "Frieren: Beyond Journey's End Season 2", 10, "Sousou no Frieren 2nd Season")
+        val movie = anime(3, "Frieren: Beyond Journey's End", 1, kind = "movie"); val all = listOf(one, two, movie)
+        val f = "Frieren: Beyond Journey's End"
+        fun hit(s: Seen, list: List<Anime> = all) = CrunchyMatch.match(s, list)?.let { it.first.id to it.second }
+        assertEquals(1 to 5, hit(seen(f, "$f (German Dub)", 1, 5)))
+        assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 3))); assertEquals(2 to 3, hit(seen(f, "Season 2", 2, 3)))
+        assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 31, first = 29)), "fortlaufend gezählt")
+        assertEquals(2 to 3, hit(seen(f, "$f Season 2", 1, 31, first = 29)), "falsche Staffelnummer")
+        // Unklar heißt: nachfragen.
+        assertNull(hit(seen(f, f, 2, 3))); assertNull(hit(seen(f, "$f Season 2", 2, 31, first = null))); assertNull(hit(seen(f, "$f Season 3", 3, 1)))
+        assertNull(hit(seen(f, "$f Season 2", 2, 11))); assertNull(hit(seen(f, f, 1, 5), listOf(one, one.copy(id = 9))))
+        assertNull(hit(seen(f, "$f Season 2", 2, 3, played = "2026-12-01T20:00:00Z"), listOf(two.copy(start = "2027-01-09"))))
+        assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 3), listOf(two.copy(start = "2026"))))
+        val long = anime(21, "One Piece", 0)
+        assertEquals(21 to 900, hit(seen("One Piece", "Wano Kuni (892-1088)", 14, 900, first = 892), listOf(long)))
+        assertNull(hit(seen("One Piece", "Egghead", 15, 3, first = 1), listOf(long))); assertNull(hit(seen("One Piece", "Egghead", 15, 3), listOf(long.copy(total = 28))))
+        assertEquals("shingeki no kyojin season 3", CrunchyMatch.plain("Shingeki no Kyojin: 3rd Season")); assertEquals("pokemon", CrunchyMatch.plain("Pokémon"))
+        assertEquals("One Piece: Egghead", seen("One Piece", "Egghead", 15, 3).label)
+    }
+
+    @Test fun `Crunchyroll-Verlauf lesen`() {
+        fun row(season: String, episode: Int, watched: Boolean = true) = org.json.JSONObject().put("season", season).put("series", "A").put("title", "A").put("number", 1).put("episode", episode).put("watched", watched)
+        val rows = org.json.JSONArray(listOf(row("G1", 4), row("G1", 6, false), row("G1", 5), row("G2", 0), row("x/../y", 3)))
+        val seen = CrunchyMatch.read(rows, mapOf("G1" to 1)).single()
+        assertEquals(5, seen.episode); assertEquals(1, seen.first)
+        assertEquals(seen, CrunchyMatch.read(org.json.JSONArray(listOf(CrunchyMatch.write(seen))), mapOf("G1" to 1)).single())
     }
 }

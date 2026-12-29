@@ -1,0 +1,150 @@
+package betterstreaming.app
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.text.format.DateUtils
+import android.webkit.CookieManager
+import android.webkit.WebView
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import betterstreaming.core.Anime
+import betterstreaming.core.Seen
+
+@Composable
+internal fun CrunchySection(sync: CrunchySync) {
+    val ui by sync.ui.collectAsStateWithLifecycle()
+    var login by remember { mutableStateOf(false) }
+    var assigning by remember { mutableStateOf<Seen?>(null) }
+    LaunchedEffect(ui.connected) { sync.refresh() }
+    CrunchyStatus(ui, sync, { login = true }) { assigning = it }
+    if (login) CrunchyLogin({ login = false; sync.connect(it) }) { login = false }
+    assigning?.let { CrunchyAssign(it, sync) { assigning = null } }
+}
+
+@Composable
+internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (!ui.connected) {
+        FilledTonalButton(onLogin, Modifier.fillMaxWidth().height(56.dp)) { Text("Crunchyroll automatisch abgleichen") }
+        return@Column
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                ui.busy -> "Crunchyroll wird abgeglichen"
+                ui.last > 0 -> "Crunchyroll abgeglichen: " + DateUtils.getRelativeTimeSpanString(ui.last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                else -> "Crunchyroll noch nicht abgeglichen"
+            },
+            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+        )
+        TextButton(sync::start, enabled = !ui.busy) { Text("Abgleichen") }
+    }
+    if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    ui.problem?.let {
+        Text(it, color = MaterialTheme.colorScheme.error)
+        TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }
+    }
+    if (ui.plan.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Das würde eingetragen", style = MaterialTheme.typography.titleSmall)
+            Text("Nur dieses eine Mal zur Kontrolle, danach läuft es von selbst.", style = MaterialTheme.typography.bodySmall)
+            ui.plan.forEach { c ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(c.anime.name)
+                        Text(if (c.anime.status.isEmpty()) "neu, Folge ${c.episode}" else "Folge ${c.anime.watched} auf ${c.episode}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton({ sync.ignore(c.seen) }, enabled = !ui.busy) { Icon(Icons.Default.Close, "${c.anime.name} nicht abgleichen") }
+                }
+            }
+            Button(sync::agree, Modifier.fillMaxWidth().padding(top = 8.dp).height(56.dp), enabled = !ui.busy) { Text("Eintragen und automatisch weiterführen") }
+        }
+    }
+    if (ui.open.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Zuordnung fehlt", style = MaterialTheme.typography.titleSmall)
+            ui.open.forEach { s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(s.label); Text("Folge ${s.episode}", style = MaterialTheme.typography.bodySmall) }
+                    TextButton({ onAssign(s) }, enabled = !ui.busy) { Text("Zuordnen") }
+                    IconButton({ sync.ignore(s) }, enabled = !ui.busy) { Icon(Icons.Default.Close, "${s.label} nicht abgleichen") }
+                }
+            }
+        }
+    }
+    TextButton(sync::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Crunchyroll trennen") }
+}
+
+@Composable
+private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
+    val app = LocalContext.current.applicationContext as StreamingApp
+    var entry by remember { mutableStateOf<Anime?>(null) }
+    var episode by remember { mutableStateOf(seen.episode.toString()) }
+    val picked = entry
+    if (picked == null) {
+        // Das Blatt schließt sich auch nach der Auswahl, dann geht es mit der Folge weiter.
+        var chosen by remember { mutableStateOf<Anime?>(null) }
+        AddAnime(app.anime, seen.label.replace(":", ""), "${seen.label} bei MyAnimeList", { chosen = it; entry = it }) { if (chosen == null) onClose() }
+        return
+    }
+    val number = episode.toIntOrNull()?.takeIf { it >= 1 && (picked.total == 0 || it <= picked.total) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(picked.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Folge ${seen.episode} bei Crunchyroll ist bei MyAnimeList Folge:")
+                OutlinedTextField(episode, { episode = it.filter(Char::isDigit).take(4) }, singleLine = true, isError = number == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { if (picked.total > 0) Text("1 bis ${picked.total}") })
+            }
+        },
+        confirmButton = { TextButton({ sync.assign(seen, picked, number!!); onClose() }, enabled = number != null) { Text("Merken") } },
+        dismissButton = { TextButton(onClose) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+private fun CrunchyLogin(onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val context = LocalContext.current
+    var address by remember { mutableStateOf(CrunchyPage.URL) }
+    var history by remember { mutableStateOf<CrunchyHistory?>(null) }
+    var problem by remember { mutableStateOf(if (CrunchyPage.available) null else "Bitte „Android System WebView“ im Play Store aktualisieren.") }
+    val web = remember {
+        WebView(context).apply {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            if (CrunchyPage.available) CrunchyPage.prepare(this, emptySet(), false) { r -> r.onSuccess { if (it != null) { history = it; problem = null } }.onFailure { problem = it.message } }
+            webViewClient = object : CrunchyClient() { override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { address = url } }
+            loadUrl(CrunchyPage.URL)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { CookieManager.getInstance().flush(); web.destroy() } }
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding()) {
+            Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(Uri.parse(address).host.orEmpty(), Modifier.weight(1f))
+                IconButton(onClose) { Icon(Icons.Default.Close, "Anmeldung abbrechen") }
+            }
+            problem?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
+            AndroidView({ web }, Modifier.weight(1f).fillMaxWidth().clipToBounds())
+            val now = history
+            if (now == null) Text("Anmelden und dein Profil wählen.", Modifier.padding(16.dp))
+            else Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                Text("Zuletzt gesehen: ${now.latest ?: "nichts"}. Falsches Profil? Dann oben auf der Seite wechseln.")
+                Button({ onDone(now) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Dieses Profil abgleichen") }
+            }
+        }
+    }
+}
