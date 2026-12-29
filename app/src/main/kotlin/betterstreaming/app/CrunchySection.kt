@@ -100,7 +100,7 @@ private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
         AddAnime(app.anime, seen.label.replace(":", ""), "${seen.label} bei MyAnimeList", { chosen = it; entry = it }) { if (chosen == null) onClose() }
         return
     }
-    val number = episode.toIntOrNull()?.takeIf { it >= 1 && (picked.total == 0 || it <= picked.total) }
+    val number = episode.toIntOrNull()?.takeIf { it >= 1 }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(picked.name) },
@@ -108,7 +108,7 @@ private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Folge ${seen.episode} bei Crunchyroll ist bei MyAnimeList Folge:")
                 OutlinedTextField(episode, { episode = it.filter(Char::isDigit).take(4) }, singleLine = true, isError = number == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    supportingText = { if (picked.total > 0) Text("1 bis ${picked.total}") })
+                    supportingText = { if (picked.total > 0) Text(if ((number ?: 0) > picked.total) "Hat ${picked.total} Folgen, der Rest zählt im nächsten Teil weiter." else "1 bis ${picked.total}") })
             }
         },
         confirmButton = { TextButton({ sync.assign(seen, picked, number!!); onClose() }, enabled = number != null) { Text("Merken") } },

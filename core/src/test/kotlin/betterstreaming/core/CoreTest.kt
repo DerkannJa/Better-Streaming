@@ -538,7 +538,7 @@ class CoreTest {
         val one = anime(1, "Frieren: Beyond Journey's End", 28); val two = anime(2, "Frieren: Beyond Journey's End Season 2", 10, "Sousou no Frieren 2nd Season")
         val movie = anime(3, "Frieren: Beyond Journey's End", 1, kind = "movie"); val all = listOf(one, two, movie)
         val f = "Frieren: Beyond Journey's End"
-        fun hit(s: Seen, list: List<Anime> = all) = CrunchyMatch.match(s, list)?.let { it.first.id to it.second }
+        fun hit(s: Seen, list: List<Anime> = all) = CrunchyMatch.match(s, list)?.let { (a, e) -> CrunchyMatch.parts(s, a, e) { emptyList() } }?.single()?.let { it.first.id to it.second }
         assertEquals(1 to 5, hit(seen(f, "$f (German Dub)", 1, 5)))
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 3))); assertEquals(2 to 3, hit(seen(f, "Season 2", 2, 3)))
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 31, first = 29)), "fortlaufend gezählt")
@@ -561,5 +561,18 @@ class CoreTest {
         val seen = CrunchyMatch.read(rows, mapOf("G1" to 1)).single()
         assertEquals(5, seen.episode); assertEquals(1, seen.first)
         assertEquals(seen, CrunchyMatch.read(org.json.JSONArray(listOf(CrunchyMatch.write(seen))), mapOf("G1" to 1)).single())
+    }
+
+    @Test fun `Geteilte Staffeln laufen im naechsten Teil weiter`() {
+        fun seen(episode: Int, played: String = "2026-12-01") = Seen("S", "86 EIGHTY-SIX", "86 EIGHTY-SIX", 1, episode, played, 1)
+        val one = Anime(1, "86 Eighty-Six", null, 0, 11, "", setOf("86", "86 Eighty-Six"), "2021-04-11", "tv")
+        val two = Anime(2, "86 Eighty-Six Part 2", null, 0, 12, "", setOf("86 Part 2", "86 Eighty-Six Part 2"), "2021-10-03", "tv")
+        fun parts(episode: Int, vararg next: Anime, played: String = "2026-12-01") = CrunchyMatch.match(seen(episode), listOf(one, two))!!.let { (a, e) -> CrunchyMatch.parts(seen(episode, played), a, e) { if (it.id == 1) next.toList() else emptyList() } }?.map { it.first.id to it.second }
+        assertEquals(listOf(1 to 11), parts(11, two)); assertEquals(listOf(1 to 11, 2 to 1), parts(12, two)); assertEquals(listOf(1 to 11, 2 to 12), parts(23, two))
+        assertNull(parts(24, two)); assertNull(parts(12)); assertNull(parts(12, two, played = "2021-07-01"))
+        // Eine echte neue Staffel, ein Film oder zwei Kandidaten: nachfragen.
+        assertNull(parts(12, two.copy(name = "86 Season 2", names = setOf("86 2nd Season")))); assertNull(parts(12, two.copy(name = "86 Season 2 Part 1", names = emptySet())))
+        assertNull(parts(12, two.copy(kind = "movie"))); assertNull(parts(12, two, two.copy(id = 3)))
+        assertEquals(listOf(1 to 11, 2 to 3), parts(14, two.copy(name = "86 2nd Cour", names = emptySet(), total = 0)))
     }
 }

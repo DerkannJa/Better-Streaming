@@ -77,7 +77,12 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
             val history = fetch(starts.keys, !agreed)
             if (history.profile != prefs.getString("profile", "")) throw LoungeException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
             prefs.edit { history.starts.forEach { (season, first) -> putInt("start:$season", first) } }
-            val news = CrunchyMatch.read(history.rows, starts + history.starts).filter { it.episode > prefs.getInt("done:${it.season}", 0) && prefs.getString("rule:${it.season}", "") != IGNORE }
+            val all = starts + history.starts
+            val recent = CrunchyMatch.read(history.rows, all)
+            repair(recent)
+            // Offenes noch einmal versuchen, auch wenn es im kurzen Verlauf nicht mehr steht.
+            val waiting = live.value.open.filter { old -> recent.none { it.season == old.season } }.map { it.copy(first = all[it.season]) }
+            val news = (recent + waiting).filter { it.episode > prefs.getInt("done:${it.season}", 0) && prefs.getString("rule:${it.season}", "") != IGNORE }
             work(news, agreed)
             val now = System.currentTimeMillis()
             prefs.edit { putLong("last", now) }
@@ -88,41 +93,64 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
     private fun work(news: List<Seen>, agreed: Boolean) {
         val plan = mutableListOf<CrunchyChange>(); val open = mutableListOf<Seen>()
         for (seen in news) {
-            val (entry, episode) = locate(seen) ?: run { open += seen; null } ?: continue
-            if (entry.status == "completed" || entry.watched >= episode) { done(seen); continue }
-            // Zwei Fassungen derselben Staffel (Original und Synchro) sind eine Änderung.
-            val twin = plan.indexOfFirst { it.anime.id == entry.id }
-            if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
+            val parts = locate(seen) ?: run { open += seen; null } ?: continue
+            val missing = parts.filter { (entry, episode) -> entry.status != "completed" && entry.watched < episode }
+            if (missing.isEmpty()) done(seen)
+            for ((entry, episode) in missing) {
+                // Zwei Fassungen derselben Staffel (Original und Synchro) sind eine Änderung.
+                val twin = plan.indexOfFirst { it.anime.id == entry.id }
+                if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
+            }
         }
         if (agreed) write(plan) else live.update { it.copy(plan = plan) }
         if (!agreed && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
         val before = live.value.open.map { it.season }.toSet()
-        // Was im kurzen Verlauf nicht mehr steht, bleibt trotzdem offen.
-        val still = live.value.open.filter { old -> news.none { it.season == old.season } && old.episode > prefs.getInt("done:${old.season}", 0) }
-        keepOpen(open + still)
+        keepOpen(open)
         val fresh = open.filter { it.season !in before }
         if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
     }
 
-    private fun locate(seen: Seen): Pair<Anime, Int>? {
+    /** Alle Teile bis zur gesehenen Folge; meist ist es nur einer. */
+    private fun locate(seen: Seen): List<Pair<Anime, Int>>? {
         prefs.getString("rule:${seen.season}", null)?.let { rule ->
             val (id, shift) = rule.split(':').map { it.toInt() }
             val entry = anime.use { find(it, id) }
-            return (entry to seen.episode - shift).takeIf { CrunchyMatch.fits(entry, seen.episode - shift, seen) }
+            return split(seen, entry, seen.episode - shift)
         }
+        return search(seen)
+    }
+
+    private fun split(seen: Seen, entry: Anime, episode: Int) = CrunchyMatch.parts(seen, entry, episode) { part -> anime.use { sequels(it, part.id) } }
+
+    private fun search(seen: Seen): List<Pair<Anime, Int>>? {
         for (text in listOfNotNull(CrunchyMatch.query(seen), seen.series).distinct()) {
             if (text.length < 3) continue
-            CrunchyMatch.match(seen, anime.use { search(it, text) })?.let { return it }
+            CrunchyMatch.match(seen, anime.use { search(it, text) })?.let { (entry, episode) -> return split(seen, entry, episode) }
         }
         return null
+    }
+
+    /**
+     * Einmalig: Vor Version 0.3.21 ließ sich eine Folge aus Teil 2 nur auf die letzte Folge von Teil 1 legen.
+     * Solche Zuordnungen fallen weg, wenn sich jetzt sicher der richtige Teil findet.
+     */
+    private fun repair(recent: List<Seen>) {
+        if (prefs.getBoolean("parts", false)) return
+        for (seen in recent) {
+            val (id, shift) = prefs.getString("rule:${seen.season}", IGNORE)!!.takeIf { it != IGNORE }?.split(':')?.map { it.toInt() } ?: continue
+            if (shift <= 0 || prefs.getInt("done:${seen.season}", 0) - shift < anime.use { find(it, id) }.total) continue
+            if (search(seen)?.last()?.first?.id.let { it != null && it != id }) prefs.edit { remove("rule:${seen.season}"); remove("done:${seen.season}") }
+        }
+        prefs.edit { putBoolean("parts", true) }
     }
 
     private fun write(plan: List<CrunchyChange>) {
         plan.forEach { change ->
             // Frischer Stand, damit nichts zurückfällt, was inzwischen woanders eingetragen wurde.
             anime.use { login -> find(login, change.anime.id).let { if (it.status != "completed" && it.watched < change.episode) watched(login, it, change.episode) } }
-            done(change.seen)
         }
+        // Erst wenn alle Teile stehen, sonst fehlte nach einem Abbruch der letzte.
+        plan.map { it.seen }.distinct().forEach(::done)
         if (plan.isNotEmpty()) anime.refresh()
     }
 
@@ -142,10 +170,11 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         keepOpen(live.value.open.filter { it.season != seen.season })
     }
 
-    /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. */
+    /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. Liegt die Folge hinter dem Ende, geht es im nächsten Teil weiter. */
     fun assign(seen: Seen, entry: Anime, episode: Int) = background {
+        val parts = split(seen, entry, episode) ?: throw LoungeException("${entry.name} hat nur ${entry.total} Folgen, und der nächste Teil ist nicht eindeutig. Bitte den richtigen Teil direkt wählen")
         prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - episode}") }
-        write(listOf(CrunchyChange(seen, entry, episode)))
+        write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) })
         keepOpen(live.value.open.filter { it.season != seen.season })
     }
 

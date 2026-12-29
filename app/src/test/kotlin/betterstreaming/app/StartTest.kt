@@ -447,8 +447,8 @@ class StartTest {
 
     /** Nachgebautes MyAnimeList mit veränderlichem Stand. */
     private class FakeMal(val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
-        val watched = java.util.concurrent.ConcurrentHashMap(mapOf(1 to 4, 2 to 0))
-        private val names = mapOf(1 to "Alpha", 2 to "Beta Final")
+        val watched = java.util.concurrent.ConcurrentHashMap(mapOf(1 to 4, 2 to 0, 3 to 0))
+        private val names = mapOf(1 to "Alpha", 2 to "Beta Final", 3 to "Alpha Part 2")
         private fun node(id: Int) = """{"id":$id,"title":"${names[id]}","num_episodes":12,"media_type":"tv","start_date":"2020-01-01"${if (watched[id]!! > 0) ""","my_list_status":{"status":"watching","num_episodes_watched":${watched[id]}}""" else ""}}"""
         val server = java.net.ServerSocket(0).also { server -> kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { c ->
             val input = c.getInputStream().bufferedReader(); val first = input.readLine(); var size = 0
@@ -457,8 +457,9 @@ class StartTest {
             val answer = when {
                 "token" in first -> """{"access_token":"A","refresh_token":"R","expires_in":9999}"""
                 first.startsWith("PUT") -> { sent += "$id $body"; watched[id!!] = Regex("episodes=([0-9]+)").find(body)!!.groupValues[1].toInt(); "{}" }
+                "related_anime" in first -> if (id == 1) """{"id":1,"related_anime":[{"node":{"id":2},"relation_type":"side_story"},{"node":{"id":3},"relation_type":"sequel"}]}""" else "{}"
                 id != null -> node(id)
-                "q=" in first -> """{"data":[{"node":${node(1)}},{"node":${node(2)}}]}"""
+                "q=" in first -> """{"data":[{"node":${node(1)}},{"node":${node(2)}},{"node":${node(3)}}]}"""
                 else -> """{"data":[]}"""
             }.toByteArray()
             c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray() + answer)
@@ -500,5 +501,23 @@ class StartTest {
         val h = CrunchyPage.parse("""{"profile":"P","rows":[{"season":"G1","series":"Alpha","episode":3}],"starts":{"G1":1,"a/b":2}}""")!!
         assertEquals("Alpha, Folge 3", h.latest); assertEquals(mapOf("G1" to 1), h.starts)
         assertTrue("new Set([\"G1\"]), pages = 10" in CrunchyPage.script(setOf("G1", "\"]);x"), true))
+    }
+
+    @Test fun `Durchgezaehlte Staffel landet in Teil 2 und alte Zuordnung wird berichtigt`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        // Stand vor dem Update: Folge 14 lag notgedrungen auf Teil 1, Folge 12.
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("rule:GA", "1:2").putInt("done:GA", 14).commit()
+        var episode = 14
+        val sync = CrunchySync(app, list) { _, _ -> CrunchyHistory("P", org.json.JSONArray(listOf(org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", episode).put("played", "2026-12-01").put("watched", true))), mapOf("GA" to 1)) }
+        assertTrue(sync.sync()); assertEquals(listOf("1 num_watched_episodes=12&status=completed", "3 num_watched_episodes=2&status=watching"), mal.sent.toList())
+        episode = 15; assertTrue(sync.sync()); assertEquals("3 num_watched_episodes=3&status=watching", mal.sent.last()); assertTrue(sync.ui.value.open.isEmpty())
+        // Von Hand: Folge 19 auf Teil 1 gelegt, zählt in Teil 2 weiter. Ohne nächsten Teil gibt es eine klare Meldung statt eines falschen Eintrags.
+        val seen = betterstreaming.core.Seen("GX", "Anders", "Anders", 1, 19, "2026-12-01", 1)
+        fun pick(id: Int) = betterstreaming.core.MyAnimeList("x", mal.url, mal.url).find(betterstreaming.core.MalLogin("A", "R", 0), id)
+        sync.assign(seen, pick(1), 19); until({ mal.sent }) { mal.sent.last() == "3 num_watched_episodes=7&status=watching" }; until({ sync.ui.value }) { !sync.ui.value.busy }
+        val before = mal.sent.size; sync.assign(seen.copy(season = "GY"), pick(2), 19); until({ sync.ui.value }) { sync.ui.value.problem?.contains("nur 12 Folgen") == true && !sync.ui.value.busy }
+        assertEquals(before, mal.sent.size)
+        sync.disconnect(); list.disconnect(); mal.server.close()
     }
 }

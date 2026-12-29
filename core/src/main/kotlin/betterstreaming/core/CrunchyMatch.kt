@@ -33,23 +33,46 @@ object CrunchyMatch {
         }
     }
 
-    /** Der passende Eintrag und die dortige Folge, oder null. */
+    /** Der passende Eintrag und die dortige Folge, oder null. Die Folge kann hinter dem Ende liegen, siehe [parts]. */
     fun match(seen: Seen, found: List<Anime>): Pair<Anime, Int>? {
         val shows = found.distinctBy { it.id }.filter { it.kind in SHOWS }
         fun named(name: String) = plain(name).let { p -> shows.filter { a -> (a.names + a.name).any { plain(it) == p } } }.singleOrNull()
         query(seen)?.let(::named)?.let { anime ->
             // Die erste Staffel zählt ab eins, auch wenn Crunchyroll nicht alle Folgen hat.
             val first = if (plain(seen.series).let { s -> (anime.names + anime.name).any { plain(it) == s } }) 1 else seen.first ?: if (seen.number <= 1) 1 else return null
-            return (anime to seen.episode - maxOf(first, 1) + 1).takeIf { fits(it.first, it.second, seen) }
+            return anime to seen.episode - maxOf(first, 1) + 1
         }
         // Dauerläufer wie One Piece: bei Crunchyroll in Staffeln zerlegt, bei MyAnimeList ein Eintrag ohne Ende.
-        return named(seen.series)?.takeIf { it.total == 0 && seen.first != null && (seen.number <= 1 || seen.first > 1) }?.let { it to seen.episode }?.takeIf { fits(it.first, it.second, seen) }
+        return named(seen.series)?.takeIf { it.total == 0 && seen.first != null && (seen.number <= 1 || seen.first > 1) }?.let { it to seen.episode }
+    }
+
+    /**
+     * Verteilt die Folge auf geteilte Staffeln: Crunchyroll zählt bei „86“ bis 23 durch, MyAnimeList führt Teil 1 mit 11 und
+     * Teil 2 mit 12 Folgen. Ergebnis: alle Teile bis zum aktuellen mit der dort erreichten Folge, oder null, wenn etwas unklar ist.
+     */
+    fun parts(seen: Seen, start: Anime, episode: Int, sequels: (Anime) -> List<Anime>): List<Pair<Anime, Int>>? {
+        val done = mutableListOf<Pair<Anime, Int>>()
+        var now = start; var rest = episode
+        while (now.total in 1 until rest && done.size < 6) {
+            done += now to now.total
+            rest -= now.total
+            now = sequels(now).filter { isPart(start, it) && done.none { (old) -> old.id == it.id } }.singleOrNull() ?: return null
+        }
+        return (done + (now to rest)).takeIf { fits(now, rest, seen) }
+    }
+
+    /** Ob [next] nur ein weiterer Teil derselben Staffel ist und keine neue Staffel. */
+    private fun isPart(start: Anime, next: Anime): Boolean {
+        if (next.kind !in SHOWS) return false
+        val base = (start.names + start.name).map { plain(it).replace(Regex(" (part|cour) 1$"), "") }.filter { it.isNotEmpty() }
+        return (next.names + next.name).map(::plain).any { name -> base.any { name.startsWith("$it ") && PART.containsMatchIn(name.removePrefix(it)) && "season" !in name.removePrefix(it) } }
     }
 
     /** Ob es die Folge dort gibt und sie nicht vor der Erstausstrahlung gesehen wurde. */
     fun fits(anime: Anime, episode: Int, seen: Seen) = episode >= 1 && (anime.total == 0 || episode <= anime.total) &&
         (anime.start.isEmpty() || anime.start.take(7) <= seen.played.take(anime.start.length.coerceAtMost(7)))
 
+    private val PART = Regex(""" (part|cour) (\d+|ii|iii|iv)\b| (\d+(st|nd|rd|th)|second|third) (part|cour)\b""")
     private val SHOWS = setOf("tv", "ona", "")
 
     /** Antwort der Seite: `{"rows":[…],"starts":{…}}`. Halb gesehene Folgen und Extras ohne ganze Nummer fallen weg. */
