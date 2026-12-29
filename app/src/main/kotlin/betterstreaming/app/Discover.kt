@@ -36,10 +36,9 @@ internal fun facts(title: Title): String = listOfNotNull(
 ).joinToString(", ")
 
 @Composable
-internal fun Shelf(label: String, titles: List<Title>, onPick: (Title) -> Unit) {
+internal fun Shelf(key: String, label: String, titles: List<Title>, onPick: (Title) -> Unit) {
     if (titles.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, style = MaterialTheme.typography.titleMedium)
+    Fold(key, label) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
     }
 }
@@ -56,7 +55,6 @@ private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = 
 internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::suggestions, onPick: (Title) -> Unit) {
     var mood by rememberSaveable { mutableStateOf(Mood.LAUGH) }
     var length by rememberSaveable { mutableStateOf(Length.ANY) }
-    var open by rememberSaveable { mutableStateOf(false) }
     // Bereits gezeigte Titel kommen erst wieder, wenn alle durch sind.
     var rest by remember(mood, length) { mutableStateOf<List<Title>?>(null) }
     var three by remember(mood, length) { mutableStateOf(emptyList<Title>()) }
@@ -77,9 +75,7 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
             status = if (three.isEmpty()) "Dazu gibt es bei deinen Diensten nichts" else null
         }
     }
-    if (!open) return FilledTonalButton({ open = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Was schauen wir?") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Was schauen wir?", style = MaterialTheme.typography.titleMedium)
+    Fold("vorschlag", "Was schauen wir?") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Length.entries.forEach { FilterChip(it == length, { length = it }, { Text(it.label) }) } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Mood.entries.forEach { FilterChip(it == mood, { mood = it }, { Text(it.label) }) } }
         Button(::pick, Modifier.fillMaxWidth().height(56.dp), enabled = status != "Sucht") { Text(if (three.isEmpty()) "Drei Vorschläge" else "Drei andere") }

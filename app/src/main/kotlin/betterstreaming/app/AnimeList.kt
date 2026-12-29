@@ -93,18 +93,22 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
     var setup by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var login by remember { mutableStateOf<String?>(null) }
+    val crunchy = (LocalContext.current.applicationContext as StreamingApp).crunchy
+    val sync by crunchy.ui.collectAsStateWithLifecycle()
     LaunchedEffect(ui.connected) { anime.refresh() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("MyAnimeList", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (ui.connected) TextButton({ adding = true }) { Text("Hinzufügen") }
-        }
+    // Außerhalb des Abschnitts, damit der Abgleich auch zugeklappt läuft.
+    LaunchedEffect(ui.connected, sync.connected) { if (ui.connected) crunchy.refresh() }
+    Fold("anime", "MyAnimeList", ui.problem ?: if (ui.connected) sync.hint() else null) {
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
-        else if (ui.list.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
-        ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
-        if (ui.connected) CrunchySection(LocalContext.current.applicationContext.let { (it as StreamingApp).crunchy })
-        if (ui.connected) TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") }
+        else {
+            Fold("schaue", "Schaue ich gerade (${ui.list.size})", inner = true) {
+                if (ui.list.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
+                ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+                TextButton({ adding = true }, contentPadding = PaddingValues(0.dp)) { Text("Hinzufügen") }
+            }
+            CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
+        }
     }
     if (setup) MalSetup(anime, { login = it }) { setup = false }
     login?.let { url -> MalLoginPage(url, { login = null; anime.finish(it) }) { login = null } }

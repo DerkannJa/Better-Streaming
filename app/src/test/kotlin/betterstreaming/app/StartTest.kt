@@ -10,8 +10,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ApplicationProvider
 import betterstreaming.core.Elsewhere
 import betterstreaming.core.Episode
@@ -42,7 +46,7 @@ class StartTest {
 
     @Test fun `Multishare und Dienste sind erreichbar`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("App am Fernseher öffnen").performClick()
             compose.onNodeWithText("Crunchyroll").assertIsDisplayed()
             compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Multishare").performClick()
@@ -222,7 +226,11 @@ class StartTest {
     @Test fun `Meldung oeffnet die Merkliste`() {
         Watchlist(app).toggle(title("z"))
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)).use {
-            compose.onNodeWithText("Für später").assertIsDisplayed()
+            compose.onNodeWithText("Für später (1)").assertIsDisplayed()
+            compose.onNodeWithText("Titel z").assertIsDisplayed()
+            // Zugeklappt und bei laufender App erneut angetippt: wieder offen.
+            compose.onNodeWithText("Für später (1)").performClick(); compose.onNodeWithText("Titel z").assertDoesNotExist()
+            it.onActivity { a -> InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(a, Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)) }
             compose.onNodeWithText("Titel z").assertIsDisplayed()
         }
     }
@@ -426,7 +434,7 @@ class StartTest {
     @Test fun `MyAnimeList meldet sich in der App an`() {
         app.getSharedPreferences("mal", Context.MODE_PRIVATE).edit().putString("client", "0123456789abcdef").commit()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("MyAnimeList").performClick(); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
             compose.onNodeWithText("Anmelden").performClick()
             compose.onNodeWithText("myanimelist.net").assertExists(); compose.onNodeWithContentDescription("Anmeldung abbrechen").performClick()
             compose.onNodeWithText("myanimelist.net").assertDoesNotExist()
@@ -475,7 +483,7 @@ class StartTest {
         fun row(season: String, series: String, title: String, number: Int, episode: Int) = org.json.JSONObject().put("season", season).put("series", series).put("title", title).put("number", number).put("episode", episode).put("played", "2026-12-01").put("watched", true)
         var profile = "P"; var rows = listOf(row("GA", "Alpha", "Alpha", 1, 6), row("GB", "Beta", "Season 4", 4, 3)); val asked = mutableListOf<Boolean>()
         fun history() = CrunchyHistory(profile, org.json.JSONArray(rows), mapOf("GA" to 1))
-        val sync = CrunchySync(app, list) { _, all -> asked += all; history() }
+        val sync = CrunchySync(app, list) { _, since -> asked += since.isEmpty(); history() }
         assertTrue(sync.sync()); assertTrue(asked.isEmpty())
         sync.connect(history()); until({ sync.ui.value }) { sync.ui.value.last > 0 && !sync.ui.value.busy }
         // Erst Vorschau, noch nichts geschrieben.
@@ -501,7 +509,9 @@ class StartTest {
         assertNull(CrunchyPage.parse("{}")); assertTrue(runCatching { CrunchyPage.parse("""{"error":"Antwort 401"}""") }.isFailure)
         val h = CrunchyPage.parse("""{"profile":"P","rows":[{"season":"G1","series":"Alpha","episode":3}],"starts":{"G1":1,"a/b":2}}""")!!
         assertEquals("Alpha, Folge 3", h.latest); assertEquals(mapOf("G1" to 1), h.starts)
-        assertTrue("new Set([\"G1\"]), pages = 60" in CrunchyPage.script(setOf("G1", "\"]);x"), true))
+        assertTrue("new Set([\"G1\"]), since = ''," in CrunchyPage.script(setOf("G1", "\"]);x"), "';x"))
+        assertTrue("since = '2026-12-01T00:00:00Z'," in CrunchyPage.script(emptySet(), "2026-12-01T00:00:00Z")); assertTrue("since = '9999-12-31'," in CrunchyPage.script(emptySet(), CrunchyPage.LATEST))
+        assertEquals(300, CrunchyPage.alive("""{"alive":300}""")); assertNull(CrunchyPage.alive("""{"profile":"P"}"""))
     }
 
     @Test fun `Durchgezaehlte Staffel landet in Teil 2 und alte Zuordnung wird berichtigt`() {
@@ -529,7 +539,7 @@ class StartTest {
         val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
         prefs.edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("rule:GA", "-").commit()
         val asked = mutableListOf<Boolean>()
-        val sync = CrunchySync(app, list) { _, all -> asked += all; CrunchyHistory("P", org.json.JSONArray(listOf(org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 19).put("played", "2026-12-01").put("watched", true))), mapOf("GA" to 1)) }
+        val sync = CrunchySync(app, list) { _, since -> asked += since.isEmpty(); CrunchyHistory("P", org.json.JSONArray(listOf(org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 19).put("played", "2026-12-01").put("watched", true))), mapOf("GA" to 1)) }
         assertTrue(sync.sync()); assertTrue(mal.sent.isEmpty()); assertEquals(listOf("GA"), sync.ui.value.ruled.map { it.season }); assertTrue(sync.ignored(sync.ui.value.ruled.single()))
         assertTrue(sync.sync()); assertEquals(listOf(true, false), asked)
         sync.restore(sync.ui.value.ruled.single()); until({ mal.sent }) { mal.sent.size == 2 }; until({ sync.ui.value }) { !sync.ui.value.busy }
@@ -593,7 +603,7 @@ class StartTest {
         fun history(profile: String, vararg rows: org.json.JSONObject) = CrunchyHistory(profile, org.json.JSONArray(rows.toList()), emptyMap())
         app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("open", org.json.JSONArray(listOf(row("OO", "Offen", 2))).toString()).commit()
         val second = history("Q", row("GA", "Alpha", 3), row("GB", "Beta Final", 7), row("GZ", "Zeta", 1)); val asked = mutableListOf<Boolean>()
-        val sync = CrunchySync(app, list, { second }) { _, all -> asked += all; history("P", row("GA", "Alpha", 6)) }
+        val sync = CrunchySync(app, list, { second }) { _, since -> asked += since.isEmpty(); history("P", row("GA", "Alpha", 6)) }
         sync.takeOver(history("P")); until({ sync.ui.value }) { sync.ui.value.problem?.contains("schon verknüpft") == true && !sync.ui.value.busy }
         // Alpha steht schon weiter, Beta ist neu, Zeta unklar. Geschrieben wird erst nach Zustimmung.
         sync.takeOver(second); until({ sync.ui.value }) { sync.ui.value.plan.isNotEmpty() && !sync.ui.value.busy }
@@ -605,5 +615,36 @@ class StartTest {
         // Ein zweiter Durchlauf findet nichts Neues.
         sync.takeOver(second); until({ sync.ui.value }) { sync.ui.value.problem != null && !sync.ui.value.busy }; assertEquals(2, mal.sent.size)
         sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Langer Verlauf wird ganz gelesen, danach nur das Neue`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).commit()
+        val asked = mutableListOf<String>(); var fail = true; var day = "2026-12-01T10:00:00Z"
+        val sync = CrunchySync(app, list) { _, since ->
+            asked += since; if (fail) error("weg")
+            CrunchyHistory("P", org.json.JSONArray(listOf(org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 6).put("played", day).put("watched", true))), emptyMap())
+        }
+        // Ein Fehlschlag setzt keine Marke; erst ein vollständiger Lauf verkürzt den nächsten.
+        sync.sync(); fail = false; sync.sync(); day = "2026-12-02T10:00:00Z"; sync.sync(); day = "2026-11-01T10:00:00Z"; sync.sync(); sync.sync()
+        assertEquals(listOf("", "", "2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z", "2026-12-02T10:00:00Z"), asked)
+        // Anderes Profil: wieder von vorn.
+        sync.connect(CrunchyHistory("P2", org.json.JSONArray(), emptyMap())); until({ asked }) { asked.size == 6 && !sync.ui.value.busy }; assertEquals("", asked.last())
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Abschnitte sind zugeklappt und merken sich ihren Zustand`() {
+        repeat(2) { round ->
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithText("Filme & Serien").performClick()
+                val apps = compose.onNodeWithText("App am Fernseher öffnen"); apps.assertIsDisplayed()
+                if (round == 0) { compose.onNodeWithText("Mit MyAnimeList verbinden").assertDoesNotExist(); compose.onNodeWithText("Disney+").assertDoesNotExist(); apps.performClick() }
+                compose.onNodeWithText("Disney+").assertExists()
+                // MyAnimeList steht unter allen anderen.
+                compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList"))
+                assertTrue(compose.onNodeWithText("MyAnimeList").fetchSemanticsNode().positionInRoot.y > compose.onNodeWithText("Disney+").fetchSemanticsNode().positionInRoot.y)
+            }
+        }
     }
 }

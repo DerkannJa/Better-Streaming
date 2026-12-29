@@ -80,11 +80,11 @@ class MainActivity : ComponentActivity() {
 
     /** Kommt von Meldungen, Widget und Schnellkachel. */
     private fun openList(intent: Intent) {
-        if (intent.action == Watchlist.OPEN) page = Page.TITLES
+        if (intent.action == Watchlist.OPEN) { Folds.open(this, intent.getStringArrayExtra(Folds.EXTRA)?.toList() ?: listOf("merken")); page = Page.TITLES }
         if (intent.action == PICK) pick = true
         if (intent.action == WEB) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { shared = SharedPage(it, System.nanoTime()); page = Page.WEB }
         // Rückkehr von der Anmeldung im Browser.
-        if (intent.dataString?.startsWith(MyAnimeList.REDIRECT) == true) { (application as StreamingApp).anime.finish(intent.dataString!!); page = Page.TITLES }
+        if (intent.dataString?.startsWith(MyAnimeList.REDIRECT) == true) { (application as StreamingApp).anime.finish(intent.dataString!!); Folds.open(this, listOf("anime")); page = Page.TITLES }
     }
 
     /** Kommt von der Meldung „Update ist bereit“. */

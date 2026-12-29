@@ -25,27 +25,28 @@ import betterstreaming.core.Anime
 import betterstreaming.core.Seen
 
 @Composable
-internal fun CrunchySection(sync: CrunchySync) {
-    val ui by sync.ui.collectAsStateWithLifecycle()
+internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, accounts: @Composable () -> Unit) {
     var login by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<Seen?>(null) }
-    LaunchedEffect(ui.connected) { sync.refresh() }
-    CrunchyStatus(ui, sync, { login = true }, { extra = true }) { assigning = it }
+    CrunchyStatus(ui, sync, { login = true }, { extra = true }, accounts) { assigning = it }
     if (extra) CrunchyLogin(true, { extra = false; sync.takeOver(it) }) { extra = false; CrunchyPage.forgetExtra() }
     if (login) CrunchyLogin(false, { login = false; sync.connect(it) }) { login = false }
     assigning?.let { CrunchyAssign(it, sync) { assigning = null } }
 }
 
 @Composable
-internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, accounts: @Composable () -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (!ui.connected) {
         FilledTonalButton(onLogin, Modifier.fillMaxWidth().height(56.dp)) { Text("Crunchyroll automatisch abgleichen") }
+        accounts()
         return@Column
     }
+    val read by CrunchyPage.count.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             when {
+                ui.busy && read > 0 -> "Crunchyroll-Verlauf wird gelesen: $read Einträge"
                 ui.busy -> "Crunchyroll wird abgeglichen" + ui.step?.let { (now, all) -> ": $now von $all" }.orEmpty()
                 ui.last > 0 -> "Crunchyroll abgeglichen: " + DateUtils.getRelativeTimeSpanString(ui.last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
                 else -> "Crunchyroll noch nicht abgeglichen"
@@ -60,9 +61,8 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
         Text(it, color = MaterialTheme.colorScheme.error)
         if (ui.signIn) TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }
     }
-    if (ui.plan.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Das würde eingetragen", style = MaterialTheme.typography.titleSmall)
+    if (ui.plan.isNotEmpty()) Fold("vorschau", "Das würde eingetragen (${ui.plan.size})", inner = true, start = true) {
+        Column {
             Text(if (ui.extra) "Aus deinem weiteren Account. Dessen Anmeldung ist schon wieder gelöscht." else "Nur dieses eine Mal zur Kontrolle, danach läuft es von selbst.", style = MaterialTheme.typography.bodySmall)
             ui.plan.forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -77,9 +77,8 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
             if (ui.extra) TextButton(sync::discard, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Verwerfen") }
         }
     }
-    if (ui.open.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Zuordnung fehlt", style = MaterialTheme.typography.titleSmall)
+    if (ui.open.isNotEmpty()) Fold("offen", "Zuordnung fehlt (${ui.open.size})", inner = true) {
+        Column {
             ui.open.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(s.label); Text("Folge ${s.episode}", style = MaterialTheme.typography.bodySmall) }
@@ -90,18 +89,19 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
         }
     }
     val ruled = ui.ruled.distinctBy { it.key }
-    if (ruled.isNotEmpty()) {
-        var shown by remember { mutableStateOf(false) }
-        TextButton({ shown = !shown }, contentPadding = PaddingValues(0.dp)) { Text("Ausgeblendet oder zugeordnet (${ruled.size})") }
-        if (shown) ruled.forEach { s ->
+    if (ruled.isNotEmpty()) Fold("geregelt", "Ausgeblendet oder zugeordnet (${ruled.size})", inner = true) {
+        ruled.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text(s.label); Text(if (sync.ignored(s)) "ausgeblendet" else "von Hand zugeordnet", style = MaterialTheme.typography.bodySmall) }
                 TextButton({ sync.restore(s) }, enabled = !ui.busy) { Text("Zurückholen") }
             }
         }
     }
-    if (ui.last > 0 && ui.plan.isEmpty()) TextButton(onExtra, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text("Weiteren Account einmalig übernehmen") }
-    TextButton(sync::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Crunchyroll trennen") }
+    Fold("konten", "Accounts", inner = true) {
+        if (ui.last > 0 && ui.plan.isEmpty()) TextButton(onExtra, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text("Weiteren Account einmalig übernehmen") }
+        TextButton(sync::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Crunchyroll trennen") }
+        accounts()
+    }
 }
 
 @Composable
@@ -140,7 +140,7 @@ private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClo
     var problem by remember { mutableStateOf(if (if (extra) CrunchyPage.separate else CrunchyPage.available) null else "Bitte „Android System WebView“ im Play Store aktualisieren.") }
     val web = remember {
         if (problem != null) null else CrunchyPage.create(context, extra).apply {
-            CrunchyPage.prepare(this, emptySet(), false) { r -> r.onSuccess { if (it != null) { history = it; problem = null } }.onFailure { problem = it.message } }
+            CrunchyPage.prepare(this, emptySet(), CrunchyPage.LATEST) { r -> r.onSuccess { if (it != null) { history = it; problem = null } }.onFailure { problem = it.message } }
             webViewClient = object : CrunchyClient() { override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { address = url } }
             loadUrl(CrunchyPage.URL)
         }
@@ -162,4 +162,14 @@ private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClo
             }
         }
     }
+}
+
+/** Was man auch bei zugeklapptem Abschnitt wissen sollte. */
+internal fun CrunchyUi.hint(): String? = when {
+    !connected -> null
+    problem != null && signIn -> problem
+    plan.isNotEmpty() -> "Vorschau wartet auf dein Okay (${plan.size})"
+    busy -> "Wird abgeglichen"
+    open.isNotEmpty() -> "Zuordnung fehlt (${open.size})"
+    else -> null
 }

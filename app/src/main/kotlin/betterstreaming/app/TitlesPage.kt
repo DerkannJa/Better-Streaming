@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,7 +83,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     details?.let { title ->
         TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, { s, u -> remote.open(s, u); details = null }) { details = null }
     }
-    LazyColumn(modifier, list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
                 text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
@@ -93,26 +94,26 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         }
         status?.let { item { Text(it) } }
         if (text.isBlank()) item { Suggest { details = it } }
-        if (text.isBlank() && remembered.isNotEmpty()) {
-            item {
-                Text("Für später", style = MaterialTheme.typography.titleMedium)
+        if (text.isBlank() && remembered.isNotEmpty()) item {
+            val news = remembered.count { it.arrived }
+            Fold("merken", "Für später (${remembered.size})", if (news > 0) "$news jetzt bei deinen Diensten" else null) {
                 Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
-            }
-            items(remembered.sortedByDescending { it.title.offers.isNotEmpty() }, { "merk" + it.title.id }) { (title, arrived, limit) ->
-                TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) }
+                remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
+                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) } }
+                }
             }
         }
-        if (text.isBlank() && anime != null) item { AnimeSection(anime, ::search) }
-        if (text.isBlank()) item { Shelf("Neu bei deinen Diensten", fresh) { details = it } }
-        if (text.isBlank()) item { Shelf("Beliebt bei deinen Diensten", popular) { details = it } }
+        if (text.isBlank()) item { Shelf("neu", "Neu bei deinen Diensten", fresh) { details = it } }
+        if (text.isBlank()) item { Shelf("beliebt", "Beliebt bei deinen Diensten", popular) { details = it } }
         if (text.isBlank()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("App am Fernseher öffnen", style = MaterialTheme.typography.titleMedium)
+            Fold("apps", "App am Fernseher öffnen") {
                 Service.entries.forEach { s ->
                     FilledTonalButton({ remote.open(s, null) }, Modifier.fillMaxWidth().height(56.dp)) { Text(s.label) }
                 }
             }
         }
+        // Läuft von selbst, deshalb ganz unten.
+        if (text.isBlank() && anime != null) item { AnimeSection(anime, ::search) }
         items(titles, { it.id }) { title ->
             TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer) { s, u -> remote.open(s, u) }
         }

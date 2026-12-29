@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.atomic.AtomicLong
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.webkit.*
@@ -53,15 +55,16 @@ data class CrunchyUi(
  */
 class CrunchySync(
     private val app: Context, private val anime: AnimeList,
-    private val fetchExtra: (known: Set<String>) -> CrunchyHistory = { CrunchyPage.read(app, it, true, extra = true) },
-    private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) },
+    private val fetchExtra: (known: Set<String>) -> CrunchyHistory = { CrunchyPage.read(app, it, "", extra = true) },
+    /** Liest alles nach dem Zeitpunkt [since]; leer heißt: bis zum Anfang des Verlaufs. */
+    private val fetch: (known: Set<String>, since: String) -> CrunchyHistory = { known, since -> CrunchyPage.read(app, known, since) },
 ) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
     private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled")))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
 
     fun connect(history: CrunchyHistory) {
-        prefs.edit { putString("profile", history.profile) }
+        prefs.edit { if (history.profile != prefs.getString("profile", "")) remove("newest"); putString("profile", history.profile) }
         live.update { it.copy(connected = true, problem = null) }
         start()
     }
@@ -107,7 +110,7 @@ class CrunchySync(
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
             val rules = prefs.all.keys.filter { it.startsWith("rule:") && '|' !in it }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
-            val history = fetch(starts.keys, !agreed || unnamed || !prefs.getBoolean("full", false))
+            val history = fetch(starts.keys, if (!agreed || unnamed) "" else prefs.getString("newest", "")!!)
             if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
             remember(history.starts)
             val all = starts + history.starts
@@ -120,7 +123,9 @@ class CrunchySync(
             val news = CrunchyMatch.merge(recent + waiting).filter(::isNew)
             work(news, agreed)
             val now = System.currentTimeMillis()
-            prefs.edit { putLong("last", now); putBoolean("full", true) }
+            // Erst nach dem Eintragen: Bricht etwas ab, liest der nächste Lauf dieselbe Strecke noch einmal.
+            val newest = (0 until history.rows.length()).mapNotNull { history.rows.optJSONObject(it)?.optString("played") }.filter(DATE::matches).maxOrNull()
+            prefs.edit { putLong("last", now); if (newest != null && newest > prefs.getString("newest", "")!!) putString("newest", newest) }
             live.update { it.copy(last = now) }
         }
     }
@@ -137,6 +142,8 @@ class CrunchySync(
                 val twin = plan.indexOfFirst { it.anime.id == entry.id }
                 if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
             }
+            // Bei langen Verläufen zwischendurch eintragen, damit ein Abbruch nicht alles kostet.
+            if (agreed && plan.size >= 20) { write(plan); plan.clear() }
         }
         if (agreed) write(plan) else live.update { it.copy(plan = plan, extra = extra) }
         if (!agreed && !extra && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
@@ -254,7 +261,7 @@ class CrunchySync(
         } finally { live.update { it.copy(busy = false, step = null) } }
     }
 
-    private fun tell(title: String, text: String) = Updates.tell(app, title, text, Intent(Watchlist.OPEN), id = title.hashCode(), channel = "Crunchyroll-Abgleich")
+    private fun tell(title: String, text: String) = Updates.tell(app, title, text, Intent(Watchlist.OPEN).putExtra(Folds.EXTRA, arrayOf("anime", "offen")), id = title.hashCode(), channel = "Crunchyroll-Abgleich")
 
     private fun keepRuled(ruled: List<Seen>) {
         save("ruled", ruled)
@@ -269,6 +276,7 @@ class CrunchySync(
 
     companion object {
         private const val IGNORE = "-"
+        internal val DATE = Regex("[0-9][0-9TZ:.+-]{9,39}")
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<CrunchyWorker>(3, TimeUnit.HOURS)
@@ -293,15 +301,24 @@ internal object CrunchyPage {
     private val ORIGIN = setOf("https://www.crunchyroll.com")
     val available get() = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 
+    /** Nur die neueste Seite, etwa um das Profil zu erkennen: Kein Eintrag ist jünger. */
+    const val LATEST = "9999-12-31"
+
+    /** So viele Einträge des Verlaufs sind im laufenden Abgleich gelesen. */
+    val count = MutableStateFlow(0)
+
     /** [onHistory] kommt nach jeder Anmeldung und jedem Profilwechsel, null heißt: nicht angemeldet. */
     @SuppressLint("SetJavaScriptEnabled")
-    fun prepare(web: WebView, known: Set<String>, all: Boolean, onHistory: (Result<CrunchyHistory?>) -> Unit) = web.run {
+    fun prepare(web: WebView, known: Set<String>, since: String, onAlive: (Int) -> Unit = {}, onHistory: (Result<CrunchyHistory?>) -> Unit) = web.run {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = true
-        WebViewCompat.addWebMessageListener(this, "crunchy", ORIGIN) { _, message, _, main, _ -> if (main) onHistory(runCatching { parse(message.data.orEmpty()) }) }
-        WebViewCompat.addDocumentStartJavaScript(this, script(known, all), ORIGIN)
+        WebViewCompat.addWebMessageListener(this, "crunchy", ORIGIN) { _, message, _, main, _ -> if (main) { val text = message.data.orEmpty(); alive(text)?.let(onAlive) ?: onHistory(runCatching { parse(text) }) } }
+        WebViewCompat.addDocumentStartJavaScript(this, script(known, since), ORIGIN)
     }
+
+    /** Lebenszeichen während des Lesens, mit der Zahl der Einträge. */
+    internal fun alive(text: String): Int? = if (text.startsWith("{\"alive\":")) runCatching { JSONObject(text).getInt("alive") }.getOrNull() else null
 
     internal fun parse(text: String): CrunchyHistory? {
         val data = JSONObject(text)
@@ -312,26 +329,31 @@ internal object CrunchyPage {
     }
 
     /** Lädt die Seite unsichtbar. Blockiert, nicht auf dem Hauptthread aufrufen. */
-    fun read(context: Context, known: Set<String>, all: Boolean, extra: Boolean = false): CrunchyHistory {
+    fun read(context: Context, known: Set<String>, since: String, extra: Boolean = false): CrunchyHistory {
         check(available) { "Bitte „Android System WebView“ aktualisieren" }
         val answer = CompletableFuture<CrunchyHistory>()
         val main = Handler(Looper.getMainLooper())
         var web: WebView? = null
         var anonymous = false
+        val sign = AtomicLong(SystemClock.elapsedRealtime())
         main.post {
             try {
                 web = create(context, extra).apply {
                     measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
                     layout(0, 0, 1080, 1920)
-                    prepare(this, known, all) { r -> r.onSuccess { if (it != null) answer.complete(it) else anonymous = true }.onFailure(answer::completeExceptionally) }
+                    prepare(this, known, since, { sign.set(SystemClock.elapsedRealtime()); count.value = it }) { r -> r.onSuccess { if (it != null) answer.complete(it) else anonymous = true }.onFailure(answer::completeExceptionally) }
                     webViewClient = CrunchyClient()
                     loadUrl(URL)
                 }
             } catch (e: Exception) { answer.completeExceptionally(e) }
         }
-        try { return answer.get(if (all) 280 else 60, TimeUnit.SECONDS) } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) {
+        // Keine feste Höchstdauer: Solange die Seite Fortschritt meldet, läuft es weiter.
+        try {
+            while (true) try { return answer.get(1, TimeUnit.SECONDS) } catch (e: TimeoutException) { if (SystemClock.elapsedRealtime() - sign.get() > 60_000) throw e }
+            @Suppress("UNREACHABLE_CODE") error("")
+        } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) {
             throw if (anonymous) CrunchyLoginException() else e
-        } finally { main.post { web?.destroy() } }
+        } finally { count.value = 0; main.post { web?.destroy() } }
     }
 
     private const val EXTRA = "weiterer-account"
@@ -358,13 +380,14 @@ internal object CrunchyPage {
         flush()
     }
 
-    internal fun script(known: Set<String>, all: Boolean) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("PAGES", if (all) "60" else "1")
+    internal fun script(known: Set<String>, since: String) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("SINCE", since.takeIf(CrunchySync.DATE::matches).orEmpty())
 
     /** Hört mit, wenn sich die Seite selbst einen Schlüssel holt, und fragt damit den eigenen Verlauf ab. */
     private const val SCRIPT = """
 (() => {
   if (window.top !== window) return;
-  const known = new Set(KNOWN), pages = PAGES;
+  const known = new Set(KNOWN), since = 'SINCE', wait = ms => new Promise(f => setTimeout(f, ms));
+  let access = '';
   let current = '';
   // Zwischenfolgen wie 24.9 tragen eine ganze Nummer, zählen aber nicht mit.
   const whole = m => Number.isInteger(m.episode_number) && (typeof m.sequence_number !== 'number' || Number.isInteger(m.sequence_number)) && !/^\d+\.\d/.test(m.episode || '');
@@ -374,19 +397,30 @@ internal object CrunchyPage {
     if (!token || !token.access_token) return;
     const profile = token.profile_id || token.account_id;
     if (!token.account_id) { if (!current) tell({}); return; }
-    if (profile === current) return;
+    if (profile === current) { access = token.access_token; return; }
+    access = token.access_token;
     current = profile;
+    // Kurze Aussetzer, Bremsen (429) und ein gerade erneuerter Schlüssel (401) brechen lange Läufe nicht ab.
     const get = async path => {
-      const r = await plain(path, { headers: { Authorization: 'Bearer ' + token.access_token } });
-      if (!r.ok) throw new Error('Antwort ' + r.status);
-      return r.json();
+      for (let n = 0; ; n++) {
+        if (current !== profile) throw new Error('Profil gewechselt');
+        let r = null;
+        try { r = await plain(path, { headers: { Authorization: 'Bearer ' + access } }); } catch (e) { if (n >= 3) throw e; }
+        if (r && r.ok) return r.json();
+        if (r && (n >= 3 || !(r.status === 401 || r.status === 429 || r.status >= 500))) throw new Error('Antwort ' + r.status);
+        await wait(1500 * (n + 1));
+      }
     };
     try {
-      const rows = [], starts = {};
-      let path = '/content/v2/' + encodeURIComponent(token.account_id) + '/watch-history?page_size=100&locale=en-US';
-      for (let i = 0; i < pages && path; i++) {
-        const answer = await get(path);
+      const rows = [], starts = {}, paths = new Set(), items = new Set();
+      let path = '/content/v2/' + encodeURIComponent(token.account_id) + '/watch-history?page_size=' + (since ? 20 : 100) + '&locale=en-US';
+      // Bis der Verlauf endet, nichts Neues mehr kommt oder der letzte Abgleich erreicht ist. Einzelne leere Seiten sind kein Ende.
+      for (let empty = 0, reached = false; path && !reached && empty < 3 && !paths.has(path);) {
+        paths.add(path);
+        const answer = await get(path), before = items.size;
         for (const x of answer.data || []) {
+          if (since && (x.date_played || '') <= since) reached = true;
+          items.add([x.id || x.content_id || (x.panel && x.panel.id) || JSON.stringify(x.panel), x.date_played].join());
           const m = x.panel && x.panel.episode_metadata;
           if (!m || !m.season_id) continue;
           rows.push({ season: m.season_id, series: m.series_title || '', title: m.season_title || '', number: m.season_number || 1,
@@ -394,15 +428,19 @@ internal object CrunchyPage {
             watched: !!x.fully_watched || (m.duration_ms > 0 && (x.playhead || 0) * 1000 >= m.duration_ms * 0.85) });
         }
         const next = answer.meta && answer.meta.next_page;
+        empty = items.size > before ? 0 : empty + 1;
+        tell({ alive: items.size });
         path = typeof next === 'string' && next.startsWith('/content/') ? next : '';
       }
       const seasons = [...new Set(rows.filter(r => r.watched && r.episode && !known.has(r.season)).map(r => r.season))];
-      for (const s of seasons) {
+      const work = async () => { for (let s; (s = seasons.pop());) {
         try {
           const numbers = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(s) + '/episodes?locale=en-US')).data || []).filter(whole).map(e => e.episode_number);
           if (numbers.length) starts[s] = Math.min(...numbers);
         } catch (e) {}
-      }
+        tell({ alive: items.size });
+      } };
+      await Promise.all([work(), work(), work()]);
       if (current === profile) tell({ profile, rows, starts });
     } catch (e) { if (current === profile) { current = ''; tell({ error: String(e.message || e) }); } }
   };
