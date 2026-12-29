@@ -126,7 +126,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         // Läuft von selbst, deshalb ganz unten.
-        if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, ::search) }
+        if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
         items(titles, { "titel" + it.id }) { title ->
             TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> remote.open(s, u) }
         }

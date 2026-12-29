@@ -48,10 +48,10 @@ private class SlowException(val reason: String) : Exception("MyAnimeList nimmt g
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int, val begun: String? = null, val ended: String? = null, val count: Boolean = true)
 
 /** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. [signIn]: neu anmelden könnte helfen.
- * [extra]: [plan] stammt aus einem weiteren Account. [step]: geprüfte und alle Staffeln. [played]: letzter Tag je Serie. */
+ * [extra]: [plan] stammt aus einem weiteren Account. [step]: geprüfte und alle Staffeln. [played]: letzter Tag je Serie. [skipped]: Grund je Staffel aus [open], an der MyAnimeList gescheitert ist. */
 data class CrunchyUi(
     val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null, val signIn: Boolean = false, val extra: Boolean = false, val step: Pair<Int, Int>? = null,
-    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(), val played: Map<String, String> = emptyMap(),
+    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(), val played: Map<String, String> = emptyMap(), val skipped: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -66,7 +66,7 @@ class CrunchySync(
     private val fetch: (known: Set<String>, since: String) -> CrunchyHistory = { known, since -> CrunchyPage.read(app, known, since) },
 ) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
-    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled"), played = played()))
+    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled"), played = played(), skipped = skipped()))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
 
     fun connect(history: CrunchyHistory) {
@@ -182,10 +182,11 @@ class CrunchySync(
         val before = live.value.open.map { it.key }.toSet()
         // Übersprungenes bleibt vorgemerkt und wird jedes Mal wieder versucht.
         keepOpen(CrunchyMatch.merge((if (extra || slow != null) live.value.open else emptyList()) + open + failed.map { it.first }))
+        note(failed, open)
         val fresh = open.filter { it.key !in before }
         if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
         slow?.let { throw SlowException(it) }
-        if (failed.isNotEmpty()) live.update { it.copy(problem = "Übersprungen, kommt beim nächsten Mal wieder dran: " + failed.map { (seen, why) -> "${seen.label} ($why)" }.distinct().take(3).joinToString() + if (failed.size > 3) " und ${failed.size - 3} weitere" else "") }
+        if (failed.isNotEmpty()) live.update { it.copy(problem = failed.map { it.first.key }.distinct().size.let { if (it == 1) "1 Serie übersprungen" else "$it Serien übersprungen" } + ", siehe unten. Der nächste Abgleich versucht es wieder.") }
     }
 
     /** Antworten, die nur diese eine Abfrage betreffen; ohne Netz oder Anmeldung hat Weitermachen keinen Sinn. */
@@ -273,7 +274,7 @@ class CrunchySync(
     /** Stimmt der Vorschau zu; ab dann läuft alles von selbst. */
     fun agree() = background {
         val failed = write(live.value.plan)
-        if (failed.isNotEmpty()) keepOpen(CrunchyMatch.merge(live.value.open + failed.map { it.first }))
+        if (failed.isNotEmpty()) { keepOpen(CrunchyMatch.merge(live.value.open + failed.map { it.first })); note(failed) }
         prefs.edit { putBoolean("agreed", true) }
         live.update { it.copy(plan = emptyList(), extra = false) }
     }
@@ -338,7 +339,19 @@ class CrunchySync(
     private fun keepOpen(open: List<Seen>) {
         save("open", open)
         live.update { it.copy(open = open) }
+        note(emptyList())
     }
+    private fun skipped(): Map<String, String> = runCatching { JSONObject(prefs.getString("skipped", "{}")!!).let { o -> o.keys().asSequence().associateWith(o::getString) } }.getOrDefault(emptyMap())
+    /** Merkt sich, warum etwas übersprungen wurde. [unclear]: jetzt erreichbar, nur die Zuordnung fehlt. Was nicht mehr offen ist, fällt heraus. */
+    private fun note(failed: List<Pair<Seen, String>>, unclear: List<Seen> = emptyList()) {
+        val keys = live.value.open.map { it.key }.toSet() - unclear.map { it.key }.toSet()
+        val all = (skipped() + failed.associate { (seen, why) -> seen.key to why }).filterKeys { it in keys }
+        prefs.edit { putString("skipped", JSONObject(all).toString()) }
+        live.update { it.copy(skipped = all) }
+    }
+
+    /** Von Hand bei MyAnimeList eingetragen: gilt bis zu dieser Folge als erledigt, spätere laufen weiter von selbst. */
+    fun settled(seen: Seen) { done(seen); keepOpen(live.value.open.filter { it.key != seen.key }) }
     private fun save(key: String, list: List<Seen>) = prefs.edit { putString(key, JSONArray(list.map(CrunchyMatch::write)).toString()) }
     private fun load(key: String) = runCatching { CrunchyMatch.read(JSONArray(prefs.getString(key, "[]")), emptyMap()) }.getOrDefault(emptyList())
 

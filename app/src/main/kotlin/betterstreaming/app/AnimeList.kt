@@ -102,7 +102,7 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
 
 /** [onFind]: sucht den Titel bei den eigenen Diensten. */
 @Composable
-internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
+internal fun AnimeSection(anime: AnimeList, onRead: (String) -> Unit = {}, onFind: (String) -> Unit) {
     val ui by anime.ui.collectAsStateWithLifecycle()
     var setup by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
@@ -135,7 +135,7 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
             val (rated, unrated) = ui.finished.partition { it.score > 0 }
             if (unrated.isNotEmpty()) Fold("bewerten", "Noch nicht bewertet (${unrated.size})", inner = true) { Scores(unrated) { rating = it } }
             if (rated.isNotEmpty()) Fold("bewertet", "Bewertet (${rated.size})", inner = true) { Scores(rated) { rating = it } }
-            CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
+            CrunchySection(sync, crunchy, onRead) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
         }
     }
     Stay(setup || adding || login != null || rating != null)

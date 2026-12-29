@@ -681,14 +681,27 @@ class StartTest {
         val sync = CrunchySync(app, list, { CrunchyHistory("Q", org.json.JSONArray(rows), emptyMap()) }, later = { later++ }) { _, _ -> CrunchyHistory("P", org.json.JSONArray(rows), emptyMap()) }
         sync.sync()
         assertEquals(listOf("1 num_watched_episodes=6&status=watching"), mal.counts.toList()); assertEquals(listOf("K"), sync.ui.value.open.map { it.season })
-        assertTrue(sync.ui.value.problem, "Kaputt" in sync.ui.value.problem!! && "307, Ziel anderswo.example/login" in sync.ui.value.problem!!); assertFalse(sync.ui.value.signIn); assertTrue(sync.ui.value.last > 0); assertEquals(0, later)
+        assertTrue(sync.ui.value.problem!!, sync.ui.value.problem!!.startsWith("1 Serie übersprungen")); assertTrue("307, Ziel anderswo.example/login" in sync.ui.value.skipped.getValue("kaputt|kaputt|1"))
+        // Steht auch nach einem Neustart noch da, mit allem zum Eintragen von Hand.
+        CrunchySync(app, list) { _, _ -> error("") }.let { again ->
+            var read = ""; val now = again.ui.value; assertEquals(sync.ui.value.skipped, again.ui.value.skipped)
+            app.getSharedPreferences("sections", Context.MODE_PRIVATE).edit().putBoolean("uebersprungen", true).commit()
+            ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+                s.onActivity { it.setContent { StreamingTheme { CrunchyStatus(now, again, {}, onRead = { read = it }) {} } } }; compose.waitForIdle()
+                compose.onNodeWithText("Übersprungen (1)").assertExists(); compose.onNodeWithText("Bis Folge 2, 01.12.2026").assertExists(); compose.onNodeWithText("Zuordnung fehlt", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("Eintragen").performClick(); compose.runOnIdle { assertTrue(read, read.startsWith("https://myanimelist.net/anime.php") && read.endsWith("Kaputt")) }
+            }
+        }
+        assertFalse(sync.ui.value.signIn); assertTrue(sync.ui.value.last > 0); assertEquals(0, later)
         // Lehnt MyAnimeList alles ab, ist Schluss, aber der Verlauf gilt nicht als gelesen.
         val last = sync.ui.value.last; refuse = { "/anime" in it }; rows = (1..9).map { row("N$it", "Neu $it", 1) }; sync.sync()
         assertTrue(sync.ui.value.problem!!, "15 Minuten" in sync.ui.value.problem!!); assertFalse(sync.ui.value.signIn); assertEquals(last, sync.ui.value.last); assertEquals(1, later); assertTrue(sync.ui.value.open.any { it.season == "K" })
         sync.takeOver(CrunchyHistory("Q", org.json.JSONArray(), emptyMap())); until({ sync.ui.value }) { "später noch einmal" in sync.ui.value.problem.orEmpty() && !sync.ui.value.busy }; assertEquals(1, later)
+        // Von Hand Eingetragenes ist erledigt, auch wenn MyAnimeList weiter ablehnt; ausgeblendet ist es nicht.
+        sync.ui.value.open.first { it.season == "K" }.let { sync.settled(it); assertFalse(sync.ignored(it)); assertFalse(it.key in sync.ui.value.skipped) }
         // Danach geht es weiter, auch beim Schreiben Abgelehntes wird nachgeholt.
-        rows = listOf(row("B", "Beta Final", 12)); refuse = { it.startsWith("PUT") }; sync.sync(); assertTrue(sync.ui.value.open.any { it.season == "B" })
-        refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed&start_date=2026-12-01&finish_date=2026-12-01", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem)
+        rows = listOf(row("B", "Beta Final", 12)); refuse = { it.startsWith("PUT") }; sync.sync(); assertTrue(sync.ui.value.open.any { it.season == "B" }); assertTrue(sync.ui.value.skipped.keys.any { "beta" in it }); assertTrue(sync.ui.value.open.none { it.season == "K" })
+        refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed&start_date=2026-12-01&finish_date=2026-12-01", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem); assertTrue(sync.ui.value.skipped.keys.none { "beta" in it })
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 

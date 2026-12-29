@@ -8,6 +8,7 @@ import android.webkit.WebView
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,14 +23,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.Anime
+import betterstreaming.core.CrunchyMatch
 import betterstreaming.core.Seen
 
 @Composable
-internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, accounts: @Composable () -> Unit) {
+internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, onRead: (String) -> Unit = {}, accounts: @Composable () -> Unit) {
     var login by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<Seen?>(null) }
-    CrunchyStatus(ui, sync, { login = true }, { extra = true }, accounts) { assigning = it }
+    CrunchyStatus(ui, sync, { login = true }, { extra = true }, accounts, onRead) { assigning = it }
     Stay(login || extra || assigning != null)
     if (extra) CrunchyLogin(true, { extra = false; sync.takeOver(it) }) { extra = false; CrunchyPage.forgetExtra() }
     if (login) CrunchyLogin(false, { login = false; sync.connect(it) }) { login = false }
@@ -37,7 +39,7 @@ internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, accounts: @Composa
 }
 
 @Composable
-internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, accounts: @Composable () -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, accounts: @Composable () -> Unit = {}, onRead: (String) -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (!ui.connected) {
         FilledTonalButton(onLogin, Modifier.fillMaxWidth().height(56.dp)) { Text("Crunchyroll automatisch abgleichen") }
         accounts()
@@ -78,9 +80,24 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
             if (ui.extra) TextButton(sync::discard, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Verwerfen") }
         }
     }
-    if (ui.open.isNotEmpty()) Fold("offen", "Zuordnung fehlt (${ui.open.size})", inner = true) {
+    val (skipped, unclear) = ui.open.partition { it.key in ui.skipped }
+    if (skipped.isNotEmpty()) Fold("uebersprungen", "Übersprungen (${skipped.size})", inner = true) {
+        Text("Jeder Abgleich versucht es wieder; was klappt, verschwindet hier von selbst. Selbst eingetragen? Dann auf den Haken tippen.", style = MaterialTheme.typography.bodySmall)
+        skipped.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.label)
+                    Text("Bis Folge ${s.episode}" + s.span()?.let { ", $it" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                    Text(ui.skipped.getValue(s.key), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton({ onRead("https://myanimelist.net/anime.php?cat=anime&q=" + Uri.encode(CrunchyMatch.query(s) ?: s.series)) }) { Text("Eintragen") }
+                IconButton({ sync.settled(s) }, enabled = !ui.busy) { Icon(Icons.Default.Check, "${s.label} ist eingetragen") }
+            }
+        }
+    }
+    if (unclear.isNotEmpty()) Fold("offen", "Zuordnung fehlt (${unclear.size})", inner = true) {
         Column {
-            ui.open.forEach { s ->
+            unclear.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(s.label); Text("Folge ${s.episode}", style = MaterialTheme.typography.bodySmall) }
                     TextButton({ onAssign(s) }, enabled = !ui.busy) { Text("Zuordnen") }
@@ -164,6 +181,9 @@ private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClo
         }
     }
 }
+
+/** Zeitraum zum Eintragen von Hand, soweit bekannt. */
+private fun Seen.span(): String? = days.values.takeIf { it.isNotEmpty() }?.let { d -> german(d.min()) + if (d.min() == d.max()) "" else " bis ${german(d.max())}" }
 
 private fun german(day: String) = day.split('-').reversed().joinToString(".")
 
