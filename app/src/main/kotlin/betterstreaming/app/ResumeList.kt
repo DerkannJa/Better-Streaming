@@ -140,7 +140,7 @@ internal object NetflixPage {
 
     /** [onHistory] kommt nach jedem Laden der Seite, null heißt: nicht angemeldet. */
     @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context, onHistory: (Result<NetflixHistory?>) -> Unit) = WebView(context).apply {
+    fun create(context: Context, onHistory: (Result<NetflixHistory?>) -> Unit) = fullPage(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = true

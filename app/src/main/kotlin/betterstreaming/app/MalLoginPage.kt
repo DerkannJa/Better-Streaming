@@ -50,7 +50,7 @@ internal fun MalLoginPage(url: String, onAnswer: (String) -> Unit, onClose: () -
     var address by remember { mutableStateOf(url) }
     var refused by remember { mutableStateOf<Int?>(null) }
     val web = remember {
-        WebView(context).apply {
+        fullPage(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = MalClient({ address = it; refused = null }, { refused = it }) { answer(it) }

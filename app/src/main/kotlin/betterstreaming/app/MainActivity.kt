@@ -334,7 +334,7 @@ private fun YouTubePage(visible: Boolean, search: String?, modifier: Modifier, o
     val context = LocalContext.current
     val pull = remember { Pull(context) }
     val web = remember {
-        WebView(context).apply {
+        fullPage(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = true

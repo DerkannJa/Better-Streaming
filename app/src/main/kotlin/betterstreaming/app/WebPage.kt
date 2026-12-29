@@ -127,7 +127,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     val guard = remember { BackGuard() }
     val fresh = remember { booleanArrayOf(false) } // Die nächste Seite beginnt einen neuen Verlauf.
     val web = remember {
-        WebView(context).apply {
+        fullPage(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = true

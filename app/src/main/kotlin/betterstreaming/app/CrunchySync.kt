@@ -448,7 +448,7 @@ internal object CrunchyPage {
     val separate get() = available && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
     /** [extra]: mit eigenen Cookies, damit die Anmeldung des verknüpften Accounts unberührt bleibt. Hauptthread. */
-    fun create(context: Context, extra: Boolean) = WebView(context).apply {
+    fun create(context: Context, extra: Boolean) = fullPage(context).apply {
         if (extra) { check(separate) { "Bitte „Android System WebView“ aktualisieren" }; WebViewCompat.setProfile(this, EXTRA) }
         val cookies = if (extra) WebViewCompat.getProfile(this).cookieManager else CookieManager.getInstance()
         cookies.setAcceptThirdPartyCookies(this, true)

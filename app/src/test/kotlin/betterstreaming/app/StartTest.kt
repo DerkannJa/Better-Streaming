@@ -847,4 +847,15 @@ class StartTest {
         assertNull(NetflixPage.parse("{}")); assertThrows(betterstreaming.core.LoungeException::class.java) { NetflixPage.parse("""{"error":"Antwort 404"}""") }
         app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().commit()
     }
+
+    @Test fun `Webseiten bekommen eine feste Hoehe`() {
+        fun webs(v: android.view.View): List<android.webkit.WebView> = if (v is android.webkit.WebView) listOf(v) else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { webs(g.getChildAt(it)) } }.orEmpty()
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).setAction(MainActivity.WEB).putExtra(Intent.EXTRA_TEXT, "https://myanimelist.net/")).use { s ->
+            compose.waitForIdle()
+            s.onActivity { a ->
+                val all = webs(a.window.decorView); assertTrue("${all.size}", all.any { shadowOf(it).lastLoadedUrl == "https://myanimelist.net/" })
+                all.forEach { assertEquals(android.view.ViewGroup.LayoutParams.MATCH_PARENT, it.layoutParams.height) }
+            }
+        }
+    }
 }

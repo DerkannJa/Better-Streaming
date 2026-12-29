@@ -34,7 +34,7 @@ fun PhonePlayer(tv: LinkState, onProblem: (String) -> Unit, modifier: Modifier =
     val context = LocalContext.current
     val current by rememberUpdatedState(tv)
     val web = remember {
-        WebView(context).apply {
+        fullPage(context).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
