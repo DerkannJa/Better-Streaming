@@ -19,6 +19,7 @@ Ziele: Fire TV, Chromecast und LG.
 - Geräteauswahl: zeigt nur, was an ist, der Rest steht eingeklappt darunter. Chromecast: laut eigener Meldung (HDMI-CEC). Fire TV: per ADB, falls schon freigegeben, sonst zählt Erreichbarkeit. Andere Fernseher: Erreichbarkeit. Am Gerät noch ungeprüft.
 - Teilen: Links aus YouTube und den fünf Diensten.
 - Steuerung bei YouTube: Sperrbildschirm mit Lautstärke, Warteschlange (nur was über die App vorgemerkt wurde), Tempo, Untertitel, Einschlaftimer, Sponsorblöcke (SponsorBlock, gefragt wird nur mit dem Anfang der Prüfsumme).
+- Ist am Fire TV der Launcher Projectivy installiert, meldet die App neue Versionen und installiert sie auf Knopfdruck (GitHub-Releases von `spocky/miproja1`).
 - Fernbedienung für den Fire TV per ADB, Widget und zwei Schnellkacheln. Tasten drückt ein kleiner Helfer (`app/src/tv`), der auf dem Fire TV läuft, solange die Verbindung steht; startet er nicht, geht es langsamer über `input`.
 - Läuft am Fire TV Netflix, Crunchyroll, Disney+, Twitch oder MagentaTV, erscheinen eine Leiste und eine Steuerung auf dem Sperrbildschirm. Titel und Stelle nur, wenn die App sie an Android meldet. Am Gerät noch ungeprüft.
 - Am Gerät noch ungeprüft: LG-Start, Fire-TV-Fernbedienung, Sperrbildschirm, Widget, Kacheln, Tempo, Untertitel, Warteschlange ändern, Sponsorblöcke.

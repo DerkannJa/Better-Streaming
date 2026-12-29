@@ -149,6 +149,8 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val fireUi by app.fire.ui.collectAsStateWithLifecycle()
+    val launcher by app.projectivy.ui.collectAsStateWithLifecycle()
+    LaunchedEffect(ui.fireTvs.map { it.host }) { ui.fireTvs.firstOrNull()?.let(app.projectivy::check) }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     var search by remember { mutableStateOf<String?>(null) }
@@ -181,6 +183,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
         bottomBar = {
             if (!fullscreen) Column {
                 UpdateBar()
+                launcher?.let { LauncherBar(it, app.projectivy::start) }
                 Player(ui, remote)
                 WebPlayer(webUi, app.webCast)
                 if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle) { onKeys(true) } }

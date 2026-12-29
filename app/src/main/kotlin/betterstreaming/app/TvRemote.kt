@@ -35,6 +35,7 @@ class StreamingApp : Application() {
     val resume by lazy { ResumeList(this) }
     val series by lazy { CrunchySeries(this) }
     val fire by lazy { FireWatch(this, remote) }
+    val projectivy by lazy { Projectivy(this, remote) }
 
     override fun onCreate() {
         super.onCreate()
@@ -317,6 +318,12 @@ class TvRemote(private val app: Context) {
     /** Läuft am Fire TV noch etwas, bleibt die Leitung für die Leiste offen. */
     fun fireDone() { if ((app.applicationContext as? StreamingApp)?.fire?.ui?.value == null) keys.execute(::closeLine) }
     internal fun trusts(tv: Tv) = prefs.getBoolean("adb:${tv.key}", false)
+
+    /** Blockiert, bis das Paket auf dem Fire TV installiert ist. */
+    internal fun install(tv: Tv, apk: java.io.File) = Dadb.create(tv.host, 5555, adbKey(), 5_000, 180_000).use { adb ->
+        val answer = adb.install(apk, "-r")
+        check(answer is dadb.InstallResult.Success) { answer.toString() }
+    }
 
     /** Blockiert. Null, wenn am Fire TV keine der Dienst-Apps offen ist. */
     internal fun firePlaying(tv: Tv): FirePlaying? = try {

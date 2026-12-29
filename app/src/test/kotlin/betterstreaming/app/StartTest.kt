@@ -953,4 +953,23 @@ class StartTest {
         val old = FakeStick(false); FireLine(app, old).keys().press(betterstreaming.core.FireKeys.Key.OK)
         assertTrue(old.typed.isEmpty()); assertTrue(old.asked.last().contains("input keyevent 23"))
     }
+
+    @Test fun `Projectivy Update`() {
+        assertTrue(Projectivy.newer("4.74", "4.73")); assertTrue(Projectivy.newer("4.100", "4.74")); assertFalse(Projectivy.newer("4.74", "4.74")); assertFalse(Projectivy.newer("4.74", "4.75")); assertTrue(Projectivy.newer("5.0", "4.74"))
+        val url = "https://github.com/spocky/miproja1/releases/download/4.74/P.apk"
+        assertEquals("4.74" to url, Projectivy.read("""{"tag_name":"4.74","assets":[{"browser_download_url":"https://example.com/x.apk"},{"browser_download_url":"$url"}]}"""))
+        assertNull(Projectivy.read("""{"tag_name":"4.74","assets":[]}"""))
+        val stick = Tv("Stick", Tv.Kind.DIAL, "http://10.0.0.9:8009/apps/YouTube", type = "Fire TV"); val remote = TvRemote(app)
+        var here: String? = null; var problem: String? = null
+        val p = Projectivy(app, remote, { "4.74" to url }, { here }) { _, _ -> problem?.let { error(it) }; here = "4.74" }
+        p.look(stick); assertNull("ohne Projectivy kein Hinweis", p.ui.value)
+        here = "4.73"; p.look(stick); assertEquals("Projectivy 4.74 für Stick", p.ui.value!!.text)
+        problem = "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: x]"; p.install(p.ui.value!!); assertTrue(p.ui.value!!.text.contains("anderen Quelle")); assertFalse(p.ui.value!!.busy); assertEquals("4.73", here)
+        problem = null; p.install(p.ui.value!!); assertNull(p.ui.value); assertTrue(remote.ui.value.notice!!.text.contains("4.74 ist auf Stick installiert"))
+        var pressed = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { a ->
+            a.onActivity { it.setContent { StreamingTheme { LauncherBar(LauncherUi(stick, "4.74", url)) { pressed++ } } } }
+            compose.onNodeWithText("Aktualisieren").performClick(); compose.runOnIdle { assertEquals(1, pressed) }
+        }
+    }
 }
