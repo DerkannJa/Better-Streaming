@@ -85,23 +85,24 @@ internal fun RemoteButton(ui: RemoteUi, remote: TvRemote, button: @Composable ((
 @Composable
 internal fun RemoteSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     LaunchedEffect(Unit) { ui.fireTvs.firstOrNull()?.let(remote::fireReady) }
-    FireRemote(ui.fireTvs, remote::fireKey) { onClose(); remote.fireDone() }
+    FireRemote(ui.fireTvs, remote::fireKey, remote::fireHold) { onClose(); remote.fireDone() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onClose: () -> Unit): Unit = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onHold: (Tv, Key, Boolean) -> Unit = { _, _, _ -> }, onClose: () -> Unit): Unit = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
     var chosen by remember { mutableStateOf(tvs.firstOrNull()) }
     var text by remember { mutableStateOf("") }
     val tv = chosen ?: return@ModalBottomSheet
     fun tap(key: Key) = onKey(tv) { press(key) }
+    fun hold(key: Key, on: Boolean) = onHold(tv, key, on)
     Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
         if (tvs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tvs.forEach { FilterChip(it == tv, { chosen = it }, { Text(it.title) }) } }
         else Text(tv.title, style = MaterialTheme.typography.titleLarge)
-        Keys { K(Icons.Default.PowerSettingsNew, "Ein oder aus") { onKey(tv) { power() } }; K(Icons.Default.KeyboardArrowUp, "Hoch") { tap(Key.UP) }; K(Icons.Default.Menu, "Menü") { tap(Key.MENU) } }
-        Keys { K(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Links") { tap(Key.LEFT) }; K(null, "OK") { tap(Key.OK) }; K(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Rechts") { tap(Key.RIGHT) } }
-        Keys { K(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { tap(Key.BACK) }; K(Icons.Default.KeyboardArrowDown, "Runter") { tap(Key.DOWN) }; K(Icons.Default.Home, "Startseite") { tap(Key.HOME) } }
-        Keys { K(Icons.Default.FastRewind, "Zurückspulen") { tap(Key.REWIND) }; K(Icons.Default.PlayArrow, "Wiedergabe oder Pause") { tap(Key.PLAY_PAUSE) }; K(Icons.Default.FastForward, "Vorspulen") { tap(Key.FORWARD) } }
+        Keys { K(Icons.Default.PowerSettingsNew, "Ein oder aus") { onKey(tv) { power() } }; K(Icons.Default.KeyboardArrowUp, "Hoch", { hold(Key.UP, it) }) { tap(Key.UP) }; K(Icons.Default.Menu, "Menü") { tap(Key.MENU) } }
+        Keys { K(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Links", { hold(Key.LEFT, it) }) { tap(Key.LEFT) }; K(null, "OK") { tap(Key.OK) }; K(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Rechts", { hold(Key.RIGHT, it) }) { tap(Key.RIGHT) } }
+        Keys { K(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { tap(Key.BACK) }; K(Icons.Default.KeyboardArrowDown, "Runter", { hold(Key.DOWN, it) }) { tap(Key.DOWN) }; K(Icons.Default.Home, "Startseite") { tap(Key.HOME) } }
+        Keys { K(Icons.Default.FastRewind, "Zurückspulen", { hold(Key.REWIND, it) }) { tap(Key.REWIND) }; K(Icons.Default.PlayArrow, "Wiedergabe oder Pause") { tap(Key.PLAY_PAUSE) }; K(Icons.Default.FastForward, "Vorspulen", { hold(Key.FORWARD, it) }) { tap(Key.FORWARD) } }
         val send = { if (text.isNotBlank()) { val now = text; onKey(tv) { type(now) }; text = "" } }
         OutlinedTextField(
             text, { text = it.take(100) }, Modifier.fillMaxWidth(), label = { Text("Text am Fernseher eingeben") }, singleLine = true,
@@ -114,6 +115,9 @@ internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit,
 private fun Keys(content: @Composable RowScope.() -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 @Composable
-private fun K(icon: ImageVector?, label: String, onClick: () -> Unit) = FilledTonalButton(onClick, Modifier.size(88.dp, 64.dp), contentPadding = PaddingValues(0.dp)) {
-    if (icon == null) Text(label, style = MaterialTheme.typography.titleMedium) else Icon(icon, label, Modifier.size(32.dp))
+private fun K(icon: ImageVector?, label: String, onHold: ((Boolean) -> Unit)? = null, onClick: () -> Unit) {
+    val held = onHold?.let { holdable(it, onClick) }
+    FilledTonalButton(held?.click ?: onClick, Modifier.size(88.dp, 64.dp), contentPadding = PaddingValues(0.dp), interactionSource = held?.source) {
+        if (icon == null) Text(label, style = MaterialTheme.typography.titleMedium) else Icon(icon, label, Modifier.size(32.dp))
+    }
 }

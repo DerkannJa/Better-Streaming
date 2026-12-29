@@ -219,9 +219,14 @@ class CoreTest {
         assertEquals(FirePlaying(Service.NETFLIX, FirePlaying.State.UNKNOWN), FirePlaying.read(top(nf) + session(cr, "3")))
         // Startbildschirm oder YouTube: keine Leiste, auch wenn im Hintergrund noch etwas pausiert ist.
         assertNull(FirePlaying.read(top("com.spocky.projengmenu") + session(cr, "2"))); assertNull(FirePlaying.read(top("com.amazon.firetv.youtube"))); assertNull(FirePlaying.read(""))
-        val slow = mutableListOf<String>(); val quick = mutableListOf<Int>(); var works = true
+        val slow = mutableListOf<String>(); val quick = mutableListOf<String>(); var works = true
         val keys = FireKeys({ quick += it; works }) { slow += it; "" }
-        keys.press(FireKeys.Key.OK); works = false; keys.press(FireKeys.Key.BACK); assertEquals(listOf(23, 4), quick); assertEquals(listOf("input keyevent 4"), slow)
+        keys.press(FireKeys.Key.OK); works = false; keys.press(FireKeys.Key.BACK); assertEquals(listOf("23", "4"), quick); assertEquals(listOf("input keyevent 4"), slow)
+        quick.clear(); slow.clear(); works = true
+        keys.hold(FireKeys.Key.LEFT); keys.release(FireKeys.Key.LEFT); keys.hold(FireKeys.Key.FORWARD, taps = true); keys.release(FireKeys.Key.FORWARD)
+        assertEquals(listOf("+21", "-21", "*90", "-90"), quick); assertTrue(slow.isEmpty())
+        // Ohne Helfer bleibt ein einzelner Druck, das Loslassen drückt nichts.
+        works = false; keys.hold(FireKeys.Key.LEFT); keys.release(FireKeys.Key.LEFT); assertEquals(listOf("input keyevent 21"), slow)
     }
 
     @Test fun `Crunchyroll am Fire TV`() {

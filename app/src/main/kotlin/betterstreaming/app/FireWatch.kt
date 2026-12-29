@@ -12,6 +12,8 @@ import android.media.session.PlaybackState
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -19,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import betterstreaming.core.FireKeys.Key
@@ -58,7 +62,10 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
     /** Sofort nachsehen, etwa beim Öffnen der App. */
     fun wake() { bell.trySend(Unit) }
 
+    fun wakeSoon() { scope.launch { delay(900); wake() } }
+
     internal fun look() {
+        if (remote.holding) return
         val tv = remote.ui.value.fireTvs.firstOrNull()?.takeIf(remote::trusts)
         // YouTube hat seine eigene Leiste.
         if (tv == null || remote.ui.value.playing) { live.value = null; return }
@@ -75,8 +82,10 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
     fun press(key: Key) {
         val ui = live.value ?: return
         remote.fireKey(ui.tv) { press(key) }
-        scope.launch { delay(900); wake() }
+        wakeSoon()
     }
+
+    fun hold(key: Key, on: Boolean) { live.value?.let { remote.fireHold(it.tv, key, on) } }
 
     fun toggle() {
         press(Key.PLAY_PAUSE)
@@ -180,7 +189,7 @@ class FireService : Service() {
 
 /** Leiste über der Navigation, solange am Fire TV eine der Apps offen ist. */
 @Composable
-internal fun FirePlayer(ui: FireUi, onKey: (Key) -> Unit, onToggle: () -> Unit, onRemote: () -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+internal fun FirePlayer(ui: FireUi, onKey: (Key) -> Unit, onToggle: () -> Unit, onHold: (Key, Boolean) -> Unit = { _, _ -> }, onRemote: () -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
     val position by produceState(ui.positionNow(), ui) { while (true) { value = ui.positionNow(); delay(500) } }
     Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -188,13 +197,34 @@ internal fun FirePlayer(ui: FireUi, onKey: (Key) -> Unit, onToggle: () -> Unit, 
             Text(listOfNotNull(position?.let(::clock), ui.line).joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (ui.now.state != State.IDLE) {
-            IconButton({ onKey(Key.REWIND) }) { Icon(Icons.Default.FastRewind, "Zurückspulen") }
+            val back = holdable({ onHold(Key.REWIND, it) }) { onKey(Key.REWIND) }
+            IconButton(back.click, interactionSource = back.source) { Icon(Icons.Default.FastRewind, "Zurückspulen") }
             IconButton(onToggle) {
                 val (icon, label) = when (ui.now.state) { State.PAUSED -> Icons.Default.PlayArrow to "Weiter"; State.PLAYING -> Icons.Default.Pause to "Pause"; else -> Icons.Default.PlayCircleOutline to "Wiedergabe oder Pause" }
                 Icon(icon, label, Modifier.size(32.dp))
             }
-            IconButton({ onKey(Key.FORWARD) }) { Icon(Icons.Default.FastForward, "Vorspulen") }
+            val ahead = holdable({ onHold(Key.FORWARD, it) }) { onKey(Key.FORWARD) }
+            IconButton(ahead.click, interactionSource = ahead.source) { Icon(Icons.Default.FastForward, "Vorspulen") }
         }
         IconButton(onRemote) { Icon(Icons.Default.SettingsRemote, "Fernbedienung öffnen") }
     }
+}
+
+internal class Holdable(val source: MutableInteractionSource, val click: () -> Unit)
+
+/** Kurz antippen löst [onTap] aus, gedrückt halten [onHold] mit true und beim Loslassen mit false. */
+@Composable
+internal fun holdable(onHold: (Boolean) -> Unit, onTap: () -> Unit): Holdable {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val hold by rememberUpdatedState(onHold); val tap by rememberUpdatedState(onTap)
+    val holding = remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        delay(400)
+        holding.value = true
+        try { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold(true); awaitCancellation() } finally { hold(false); holding.value = false }
+    }
+    return remember { Holdable(source) { if (!holding.value) tap() } }
 }

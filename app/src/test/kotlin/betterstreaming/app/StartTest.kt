@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
@@ -909,10 +910,16 @@ class StartTest {
 
         val pressed = mutableListOf<String>(); val shown = androidx.compose.runtime.mutableStateOf(FireUi(stick, betterstreaming.core.FirePlaying(Service.NETFLIX, betterstreaming.core.FirePlaying.State.PLAYING, "Dark", 65.0), android.os.SystemClock.elapsedRealtime()))
         ActivityScenario.launch(ComponentActivity::class.java).use { s ->
-            s.onActivity { it.setContent { StreamingTheme { FirePlayer(shown.value, { k -> pressed += k.name }, { pressed += "toggle" }) { pressed += "remote" } } } }
+            s.onActivity { it.setContent { StreamingTheme { FirePlayer(shown.value, { k -> pressed += k.name }, { pressed += "toggle" }, { k, on -> pressed += k.name + on }) { pressed += "remote" } } } }
             compose.onNodeWithText("Dark").assertExists(); compose.onNodeWithText("1:05, Netflix, Stick").assertExists()
             for (b in listOf("Zurückspulen", "Pause", "Vorspulen", "Fernbedienung öffnen")) compose.onNodeWithContentDescription(b).performClick()
-            compose.runOnIdle { assertEquals(listOf("REWIND", "toggle", "FORWARD", "remote"), pressed); shown.value = shown.value.copy(now = shown.value.now.copy(state = betterstreaming.core.FirePlaying.State.IDLE, title = null, position = null)) }
+            compose.runOnIdle { assertEquals(listOf("REWIND", "toggle", "FORWARD", "remote"), pressed); pressed.clear() }
+            // Halten spult bis zum Loslassen und zählt danach nicht noch als Tipp; der nächste Tipp zählt wieder.
+            compose.onNodeWithContentDescription("Vorspulen").performTouchInput { down(center) }; compose.mainClock.advanceTimeBy(700); compose.waitForIdle()
+            compose.runOnIdle { assertEquals(listOf("FORWARDtrue"), pressed) }
+            compose.onNodeWithContentDescription("Vorspulen").performTouchInput { up() }; compose.waitForIdle()
+            compose.onNodeWithContentDescription("Vorspulen").performClick()
+            compose.runOnIdle { assertEquals(listOf("FORWARDtrue", "FORWARDfalse", "FORWARD"), pressed); shown.value = shown.value.copy(now = shown.value.now.copy(state = betterstreaming.core.FirePlaying.State.IDLE, title = null, position = null)) }
             compose.waitForIdle(); compose.onNodeWithText("Netflix").assertExists(); compose.onNodeWithContentDescription("Pause").assertDoesNotExist(); compose.onNodeWithContentDescription("Fernbedienung öffnen").assertExists()
         }
         val service = org.robolectric.Robolectric.buildService(FireService::class.java, Intent(app, FireService::class.java)).create().startCommand(0, 1)
@@ -971,5 +978,23 @@ class StartTest {
             a.onActivity { it.setContent { StreamingTheme { LauncherBar(LauncherUi(stick, "4.74", url)) { pressed++ } } } }
             compose.onNodeWithText("Aktualisieren").performClick(); compose.runOnIdle { assertEquals(1, pressed) }
         }
+    }
+
+    @Test fun `Anmeldefenster im Web`() {
+        for (u in listOf("https://accounts.google.com/gsi/select?x=1", "https://example.com/auth/google", "https://example.com/oauth2/authorize", "https://example.com/login")) assertTrue(u, SignInWindow.matches(u))
+        for (u in listOf("https://example.com/redirect/123", "https://example.com/author/login-tricks/1".replace("login-tricks", "tricks"), "https://voe.example/e/abc")) assertFalse(u, SignInWindow.matches(u))
+        val links = mutableListOf<String>(); val shown = mutableListOf<String?>(); val w = SignInWindow(app, { shown += it }) { links += it }
+        fun ask(tap: Boolean = true): android.webkit.WebView? {
+            val host = android.webkit.WebView(app); val t = host.WebViewTransport(); val m = android.os.Message.obtain(android.os.Handler(android.os.Looper.getMainLooper()), 1, t)
+            return if (w.open(tap, m)) t.webView else null
+        }
+        assertNull("Werbung ohne Tipp", ask(tap = false))
+        // Google: beginnt leer, wird dann zum Fenster, und schließt sich selbst.
+        val google = ask()!!; val client = shadowOf(google).webViewClient; client.onPageStarted(google, "about:blank", null); assertNull(w.window.value)
+        client.onPageStarted(google, "https://accounts.google.com/gsi/select", null); assertSame(google, w.window.value); assertEquals("https://accounts.google.com/gsi/select", shown.last())
+        client.onPageStarted(google, "https://example.com/done", null); assertSame("Rückkehr bleibt im Fenster", google, w.window.value); assertTrue(links.isEmpty())
+        shadowOf(google).webChromeClient.onCloseWindow(google); assertNull(w.window.value); assertNull(shown.last())
+        // Ein gewöhnlicher Link geht in der Seite auf.
+        val link = ask()!!; shadowOf(link).webViewClient.onPageStarted(link, "https://example.com/redirect/5", null); assertNull(w.window.value); assertEquals(listOf("https://example.com/redirect/5"), links)
     }
 }

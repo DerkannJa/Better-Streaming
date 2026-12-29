@@ -573,10 +573,34 @@ internal object CrunchyPage {
       if (latest) try {
         next = ((await get('/content/v2/discover/' + encodeURIComponent(token.account_id) + '/history?n=20&locale=de-DE')).data || []).filter(x => x && x.panel).map(x => {
           const p = x.panel, m = p.episode_metadata || p.movie_metadata || {}, images = ((p.images || {}).thumbnail || [])[0] || [];
-          return { id: p.id || '', series: m.series_title || m.movie_listing_title || '', seriesId: m.series_id || '', episode: m.episode || (m.episode_number == null ? '' : String(m.episode_number)), title: p.title || '',
+          return { id: p.id || '', season: m.season_id || '', series: m.series_title || m.movie_listing_title || '', seriesId: m.series_id || '', episode: m.episode || (m.episode_number == null ? '' : String(m.episode_number)), title: p.title || '',
             image: (images.find(i => i.width >= 600) || images[0] || {}).source || '', at: x.playhead || 0, of: (m.duration_ms || 0) / 1000, done: !!x.fully_watched };
         });
       } catch (e) {}
+      // Crunchyroll schlägt die Folge nach der zuletzt gestarteten vor. Wer dort schon weiter war, macht an der weitesten Stelle weiter.
+      const queue = (next || []).filter(x => x.season).slice(0, 15);
+      const fix = async () => { for (let x; (x = queue.shift());) {
+        try {
+          const all = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(x.season) + '/episodes?locale=de-DE')).data || []).filter(whole);
+          const here = all.findIndex(e => e.id === x.id), later = here < 0 ? [] : all.slice(here), heads = {};
+          for (let i = 0; i < later.length; i += 50) {
+            const ids = later.slice(i, i + 50).map(e => e.id).join(',');
+            for (const h of (await get('/content/v2/' + encodeURIComponent(token.account_id) + '/playheads?content_ids=' + ids + '&locale=de-DE')).data || []) heads[h.content_id] = h;
+          }
+          const over = e => { const h = heads[e.id]; return !!h && (!!h.fully_watched || (e.duration_ms > 0 && (h.playhead || 0) * 1000 >= e.duration_ms * 0.85)); };
+          let far = later.length - 1;
+          while (far > 0 && !over(later[far]) && !((heads[later[far].id] || {}).playhead >= 60)) far--;
+          if (far <= 0) continue;
+          // Staffel schon ganz gesehen: Dann ist es ein zweiter Durchgang.
+          const e = over(later[far]) ? later[far + 1] : later[far];
+          if (!e) continue;
+          const pics = ((e.images || {}).thumbnail || [])[0] || [];
+          Object.assign(x, { id: e.id, episode: e.episode || String(e.episode_number), title: e.title || '', image: (pics.find(i => i.width >= 600) || pics[0] || {}).source || x.image,
+            at: (heads[e.id] || {}).playhead || 0, of: (e.duration_ms || 0) / 1000, done: false });
+        } catch (e) {}
+        tell({ alive: items.size });
+      } };
+      await Promise.all([fix(), fix(), fix()]);
       if (current === profile) tell({ profile, rows, starts, next });
     } catch (e) { if (current === profile) { current = ''; tell({ error: String(e.message || e) }); } }
   };

@@ -186,7 +186,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 launcher?.let { LauncherBar(it, app.projectivy::start) }
                 Player(ui, remote)
                 WebPlayer(webUi, app.webCast)
-                if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle) { onKeys(true) } }
+                if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle, app.fire::hold) { onKeys(true) } }
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
                         ShortNavigationBarItem(page == p, { if (p == Page.WEB && page == p) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)

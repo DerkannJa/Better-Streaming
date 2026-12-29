@@ -313,6 +313,19 @@ class TvRemote(private val app: Context) {
             notify(FireAccess.explain(tv.title, e))
         }
     }
+    /** Solange eine Taste gehalten wird, fragt niemand den Stand ab; sonst käme das Loslassen zu spät an. */
+    @Volatile internal var holding = false
+        private set
+
+    fun fireHold(tv: Tv, key: FireKeys.Key, on: Boolean) {
+        val fire = (app.applicationContext as? StreamingApp)?.fire
+        // Crunchyroll springt je Druck nur zehn Sekunden und kennt kein Halten.
+        val taps = (key == FireKeys.Key.FORWARD || key == FireKeys.Key.REWIND) && fire?.ui?.value?.now?.service == Service.CRUNCHYROLL
+        holding = on
+        fireKey(tv) { if (on) hold(key, taps) else release(key) }
+        if (!on) fire?.wakeSoon()
+    }
+
     /** Baut die Leitung schon auf, bevor die erste Taste kommt. */
     fun fireReady(tv: Tv) { if (trusts(tv)) keys.execute { runCatching { line(tv).prepare() }.onFailure { closeLine() } } }
     /** Läuft am Fire TV noch etwas, bleibt die Leitung für die Leiste offen. */

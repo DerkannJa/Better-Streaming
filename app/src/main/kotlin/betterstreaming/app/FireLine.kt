@@ -34,7 +34,7 @@ internal class FireLine(private val app: Context, private val adb: Dadb) : AutoC
         } catch (e: Exception) { drop(e) }
     }
 
-    private fun press(code: Int): Boolean {
+    private fun press(code: String): Boolean {
         prepare()
         val stream = helper ?: return false
         return try { stream.write("$code\n"); line(stream) == "1" } catch (e: Exception) { drop(e); false }
