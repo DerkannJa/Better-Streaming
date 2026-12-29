@@ -343,4 +343,60 @@ class StartTest {
         server.close()
         assertEquals(mapOf("DIAL:da" to true, "DIAL:weg" to false), remote.ui.value.on)
     }
+
+    @Test fun `Webseite sammelt Videos ohne einzelne Qualitaeten`() {
+        fun v(u: String) = betterstreaming.core.WebVideo(u, "https://x.com/1", "T")
+        val finds = Finds { if ("master" in it.url) listOf("https://a.b/hd.m3u8") else emptyList() }
+        finds.add(v("https://a.b/hd.m3u8")); finds.add(v("https://a.b/master.m3u8")); finds.add(v("https://a.b/hd.m3u8")); finds.add(v("https://a.b/2.mp4")); finds.add(v("https://a.b/x.ts"))
+        assertEquals(listOf("https://a.b/2.mp4", "https://a.b/master.m3u8"), finds.videos.value.map { it.url })
+        finds.add(v("https://a.b/master.m3u8"), playing = true)
+        assertEquals("https://a.b/master.m3u8", finds.videos.value.first().url)
+        assertEquals("https://x.com/a", address("x.com/a")); assertTrue(address("katzen video").startsWith("https://duckduckgo.com/?q=katzen%20video"))
+        assertEquals("https://a.b:8", WebCast.origin("https://a.b:8/c?d")); assertNull(WebCast.origin("about:blank"))
+    }
+
+    @Test fun `Geteilte Webseite oeffnet die Webansicht und fragt nach dem Geraet`() {
+        val open = Intent(app, MainActivity::class.java).setAction(MainActivity.WEB).putExtra(Intent.EXTRA_TEXT, "https://www.tiktok.com/@a/video/1")
+        ActivityScenario.launch<MainActivity>(open).use {
+            compose.onNodeWithText("Abspielen auf").assertExists()
+            compose.onNodeWithText("Adresse oder Suche").assertExists()
+        }
+    }
+
+    @Test fun `Webansicht uebersteht den Seitenwechsel`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Web").performClick(); compose.onNodeWithText("TikTok").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("Web").performClick()
+            compose.onNodeWithText("Adresse oder Suche").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `Anmeldung bei MyAnimeList wird angenommen und die Folge eingetragen`() {
+        val sent = java.util.concurrent.LinkedBlockingQueue<String>()
+        val server = java.net.ServerSocket(0)
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { c ->
+            val input = c.getInputStream().bufferedReader(); val first = input.readLine(); var size = 0
+            while (true) { val h = input.readLine(); if (h.isEmpty()) break; if (h.startsWith("content-length:", true)) size = h.substringAfter(':').trim().toInt() }
+            sent += first + " " + String(CharArray(size) { input.read().toChar() })
+            val answer = if ("token" in first) """{"access_token":"A","refresh_token":"R","expires_in":9999}""" else if (first.startsWith("PUT")) "{}" else """{"data":[{"node":{"id":5,"title":"Frieren","num_episodes":28},"list_status":{"status":"watching","num_episodes_watched":4}}]}"""
+            c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.length}\r\nConnection: close\r\n\r\n$answer".toByteArray())
+        } } }
+        val url = "http://127.0.0.1:${server.localPort}"; val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, url, url) }
+        fun until(ok: () -> Boolean) { val end = System.nanoTime() + 5_000_000_000; while (!ok() && System.nanoTime() < end) Thread.sleep(20); assertTrue(list.ui.value.toString(), ok()) }
+        val state = android.net.Uri.parse(list.begin("0123456789abcdef")).getQueryParameter("state")
+        list.finish("betterstreaming://mal?code=C&state=$state"); until { list.ui.value.list.size == 1 }
+        list.watched(list.ui.value.list.first(), 5); until { list.ui.value.list.first().watched == 5 }
+        assertTrue(sent.any { "num_watched_episodes=5" in it })
+        assertTrue(AnimeList(app).ui.value.connected)
+        list.finish("betterstreaming://mal?code=X&state=$state"); until { list.ui.value.problem != null }
+        list.disconnect(); assertFalse(AnimeList(app).ui.value.connected)
+        server.close()
+    }
+
+    @Test fun `Webvideo ohne Geraet startet nichts`() {
+        val application = app as StreamingApp
+        application.webCast.play(betterstreaming.core.WebVideo("https://a.b/1.mp4", "https://a.b/", "T"))
+        assertNull(application.webCast.ui.value.video)
+        assertEquals("Kein Fernseher ausgewählt", application.remote.ui.value.notice?.text)
+    }
 }

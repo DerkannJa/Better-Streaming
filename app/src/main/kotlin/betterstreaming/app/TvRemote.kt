@@ -28,6 +28,8 @@ class StreamingApp : Application() {
     lateinit var remote: TvRemote
         private set
     val watchlist by lazy { Watchlist(this) }
+    val webCast by lazy { WebCast(this, remote) }
+    val anime by lazy { AnimeList(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -392,13 +394,15 @@ class TvRemote(private val app: Context) {
         }
     }
 
-    private fun lg(tv: Tv, service: Service, url: String?) = try {
-        LgLine.open(tv.host).use { line -> LgApps(line, prefs.getString("lg:${tv.key}", "").orEmpty()) { prefs.edit().putString("lg:${tv.key}", it).apply() }.open(service, url) }
+    private fun lg(tv: Tv, service: Service, url: String?) = lg(tv) { open(service, url) }
+
+    internal fun <T> lg(tv: Tv, action: LgApps.() -> T): T = try {
+        LgLine.open(tv.host).use { line -> LgApps(line, prefs.getString("lg:${tv.key}", "").orEmpty()) { prefs.edit().putString("lg:${tv.key}", it).apply() }.action() }
     } catch (e: Exception) {
         throw IllegalStateException("${tv.title}: ${if (e is IllegalStateException) e.message else "Fernseher antwortet nicht"}", e)
     }
 
-    private fun <T> fireTv(tv: Tv, block: ((String) -> String) -> T): T {
+    internal fun <T> fireTv(tv: Tv, block: ((String) -> String) -> T): T {
         val host = java.net.URI(tv.address).host
         // Langes Zeitlimit: Beim ersten Mal wartet der Fire TV auf die Bestätigung mit der Fernbedienung.
         return Dadb.create(host, 5555, adbKey(), 3_000, 45_000).use { adb -> block { adb.shell(it).allOutput } }.also { trusted(tv) }

@@ -1,0 +1,160 @@
+package betterstreaming.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import betterstreaming.core.*
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null)
+
+/** Verbindung zu MyAnimeList. Anmeldung nur im Browser; die Schlüssel liegen in der App und nicht in der Sicherung. */
+class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it) }) {
+    private val prefs = app.getSharedPreferences("mal", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val live = MutableStateFlow(AnimeUi(prefs.contains("access")))
+    val ui: StateFlow<AnimeUi> = live.asStateFlow()
+    val client get() = prefs.getString("client", "").orEmpty()
+
+    /** Gibt die Seite zum Anmelden zurück. */
+    fun begin(client: String): String {
+        val verifier = MyAnimeList.secret(); val state = MyAnimeList.secret().take(24)
+        prefs.edit().putString("client", client.trim()).putString("verifier", verifier).putString("state", state).apply()
+        return make(client.trim()).page(verifier, state)
+    }
+
+    fun finish(answer: String) = work("Anmeldung bei MyAnimeList fehlgeschlagen") {
+        val state = prefs.getString("state", "").orEmpty(); val verifier = prefs.getString("verifier", "").orEmpty()
+        prefs.edit().remove("state").remove("verifier").apply()
+        save(make(client).login(answer, verifier, state) ?: throw LoungeException("abgelehnt"))
+        live.update { it.copy(connected = true, list = make(client).watching(login())) }
+    }
+
+    fun refresh() { if (live.value.connected) work("MyAnimeList nicht erreichbar") { val now = make(client).watching(login()); live.update { it.copy(list = now) } } }
+
+    fun watched(anime: Anime, episodes: Int) = work("${anime.name} nicht eingetragen") {
+        val now = make(client).watched(login(), anime, episodes)
+        live.update { old -> old.copy(list = if (now.status == "completed") old.list.filter { it.id != now.id } else listOf(now) + old.list.filter { it.id != now.id }) }
+    }
+
+    fun search(text: String): List<Anime> = make(client).search(login(), text)
+
+    fun disconnect() { prefs.edit().remove("access").remove("refresh").remove("until").apply(); live.value = AnimeUi() }
+
+    @Synchronized
+    private fun login(): MalLogin {
+        val now = MalLogin(prefs.getString("access", "").orEmpty(), prefs.getString("refresh", "").orEmpty(), prefs.getLong("until", 0))
+        if (now.until > System.currentTimeMillis() + 300_000) return now
+        return make(client).renew(now).also(::save)
+    }
+    private fun save(l: MalLogin) = prefs.edit().putString("access", l.access).putString("refresh", l.refresh).putLong("until", l.until).apply()
+
+    private fun work(problem: String, block: () -> Unit) {
+        scope.launch {
+            try { live.update { it.copy(problem = null) }; block() } catch (e: Exception) {
+                Log.w("BetterStreaming", problem, e)
+                if (e is LoungeException && e.httpStatus == 401) disconnect()
+                live.update { it.copy(problem = if (e is LoungeException && e.httpStatus == 401) "Bitte neu bei MyAnimeList anmelden" else "$problem (${e.message})") }
+            }
+        }
+    }
+}
+
+/** [onFind]: sucht den Titel bei den eigenen Diensten. */
+@Composable
+internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
+    val ui by anime.ui.collectAsStateWithLifecycle()
+    var setup by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.connected) { anime.refresh() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("MyAnimeList", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (ui.connected) TextButton({ adding = true }) { Text("Hinzufügen") }
+        }
+        ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
+        else if (ui.list.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
+        ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+        if (ui.connected) TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Verbindung trennen") }
+    }
+    if (setup) MalSetup(anime) { setup = false }
+    if (adding) AddAnime(anime) { adding = false }
+}
+
+@Composable
+internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Bei deinen Diensten suchen") { onFind() }, verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(a.poster, null, Modifier.size(48.dp, 68.dp))
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            Text(a.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("Folge ${a.watched}" + if (a.total > 0) " von ${a.total}" else "", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    FilledTonalButton(onNext) { Text("Folge ${a.watched + 1} gesehen") }
+}
+
+@Composable
+private fun MalSetup(anime: AnimeList, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var client by remember { mutableStateOf(anime.client) }
+    fun open(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("MyAnimeList verbinden") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Text("Einmalig verlangt MyAnimeList eine eigene Kennung. Auf deren Seite als „App Type“ Android wählen und als „App Redirect URL“ ${MyAnimeList.REDIRECT} eintragen.")
+                TextButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Adresse", MyAnimeList.REDIRECT)); open("https://myanimelist.net/apiconfig/create") }) { Text("Adresse kopieren und Seite öffnen") }
+                OutlinedTextField(client, { client = it.trim().take(64) }, label = { Text("Client ID") }, singleLine = true)
+            }
+        },
+        confirmButton = { TextButton({ open(anime.begin(client)); onClose() }, enabled = client.length >= 16) { Text("Anmelden") } },
+        dismissButton = { TextButton(onClose) { Text("Abbrechen") } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddAnime(anime: AnimeList, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    var text by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf(emptyList<Anime>()) }
+    var status by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(text) {
+        if (text.trim().length < 3) { found = emptyList(); status = null; return@LaunchedEffect }
+        delay(500)
+        withContext(Dispatchers.IO) { runCatching { anime.search(text.trim()) } }.onSuccess { found = it; status = if (it.isEmpty()) "Nichts gefunden" else null }.onFailure { status = "Suche nicht erreichbar" }
+    }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Anime suchen") }, singleLine = true)
+        status?.let { Text(it) }
+        found.forEach { a ->
+            Row(Modifier.fillMaxWidth().clickable { anime.watched(a, a.watched); onClose() }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.name, Modifier.weight(1f)); Icon(Icons.Default.Add, "Als „schaue ich“ eintragen")
+            }
+        }
+    }
+}

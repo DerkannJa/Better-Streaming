@@ -91,7 +91,7 @@ object CastLauncher {
         }
     }
 
-    private fun tls(host: String, port: Int): Socket {
+    internal fun tls(host: String, port: Int): Socket {
         // Chromecasts zeigen selbst signierte Zertifikate, die sich nicht gegen System-CAs prüfen lassen.
         // Gilt nur für diese Verbindung im Heimnetz; hier werden keine Zugangsdaten übertragen.
         val trust = object : X509TrustManager {

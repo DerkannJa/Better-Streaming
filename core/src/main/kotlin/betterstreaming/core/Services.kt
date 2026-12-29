@@ -240,7 +240,21 @@ class TvApps(private val shell: (String) -> String) {
         throw LoungeException("${service.label} lässt sich am Fernseher nicht starten")
     }
 
+    /** Öffnet eine Videoadresse in einem Player auf dem Fire TV; null, wenn keiner da ist, sonst dessen Kennung. */
+    fun video(url: String, type: String): String? {
+        val app = PLAYERS.firstOrNull { it in installed(" -e") } ?: return null
+        check(RELAY.matches(url) && TYPE.matches(type)) { "Ungültige Adresse" }
+        val answer = shell("am start -a android.intent.action.VIEW -d '$url' -t '$type' -p $app")
+        if ("Error" in answer || "Exception" in answer) throw LoungeException("Der Player startet nicht")
+        return app
+    }
+
+    fun close(app: String) { if (app in PLAYERS) shell("am force-stop $app") }
+
     private companion object {
+        val PLAYERS = listOf("org.videolan.vlc", "is.xyz.mpv", "com.mxtech.videoplayer.ad")
+        val RELAY = Regex("""http://[0-9.]+:[0-9]+/[A-Za-z0-9_/.-]+""")
+        val TYPE = Regex("""[A-Za-z0-9/-]+""")
         val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
         val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
         val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")

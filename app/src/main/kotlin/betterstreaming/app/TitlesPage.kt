@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, onTrailer: (Title) -> Unit = {}, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, onTrailer: (Title) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var titles by remember { mutableStateOf(emptyList<Title>()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -87,6 +87,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                 TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) }
             }
         }
+        if (text.isBlank() && anime != null) item { AnimeSection(anime) { text = it } }
         if (text.isBlank()) item { Shelf("Neu bei deinen Diensten", fresh) { details = it } }
         if (text.isBlank()) item { Shelf("Beliebt bei deinen Diensten", popular) { details = it } }
         if (text.isBlank()) item {

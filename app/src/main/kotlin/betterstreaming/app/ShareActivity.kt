@@ -10,7 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.Service
 import betterstreaming.core.YouTubeLink
 
-/** „Teilen“ aus YouTube und den anderen Diensten: schickt es an den Fernseher, ohne die App zu wechseln. */
+/** „Teilen“ aus YouTube und den anderen Diensten: schickt es an den Fernseher, ohne die App zu wechseln. Alle übrigen Links öffnen die Webseite in der App. */
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,7 +20,9 @@ class ShareActivity : ComponentActivity() {
         if (link == null) {
             val shared = Service.shared(text)
             if (shared != null) return openAt(remote, shared.first, shared.second)
-            toast("Diesen Link kennt Better Streaming nicht. Es gehen YouTube, ${Service.entries.joinToString { it.label }}.")
+            val page = Regex("""https?://\S+""").find(text)?.value
+            if (page == null) toast("Darin steckt kein Link")
+            else startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.WEB).putExtra(Intent.EXTRA_TEXT, page))
             finish()
             return
         }

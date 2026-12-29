@@ -1,0 +1,81 @@
+package betterstreaming.core
+
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.Base64
+import org.json.JSONObject
+
+/** Anmeldung bei MyAnimeList. [until]: Ablauf in Millisekunden. */
+data class MalLogin(val access: String, val refresh: String, val until: Long)
+
+/** [total]: 0, solange die Folgenzahl offen ist. */
+data class Anime(val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String)
+
+/** Offizielle Schnittstelle von MyAnimeList, angemeldet über den Browser (OAuth mit PKCE, ohne Passwort in der App). */
+class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2") {
+    /** Seite zum Anmelden. [verifier] und [state] braucht danach [login]. */
+    fun page(verifier: String, state: String) = "$site/v1/oauth2/authorize?" + LoungeClient.form(
+        mapOf("response_type" to "code", "client_id" to client, "state" to state, "redirect_uri" to REDIRECT, "code_challenge" to verifier, "code_challenge_method" to "plain"),
+    )
+
+    /** [answer]: die Adresse, mit der der Browser zurückkommt. Null, wenn abgelehnt oder nicht von uns angestoßen. */
+    fun login(answer: String, verifier: String, state: String): MalLogin? {
+        val query = answer.substringAfter('?', "").substringBefore('#').split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
+        val code = query["code"] ?: return null
+        if (state.isEmpty() || query["state"] != state) return null
+        return token(mapOf("grant_type" to "authorization_code", "code" to code, "code_verifier" to verifier, "redirect_uri" to REDIRECT))
+    }
+
+    fun renew(old: MalLogin): MalLogin = token(mapOf("grant_type" to "refresh_token", "refresh_token" to old.refresh))
+
+    private fun token(fields: Map<String, String>): MalLogin {
+        val answer = call("POST", "$site/v1/oauth2/token", null, fields + ("client_id" to client))
+        return MalLogin(answer.getString("access_token"), answer.getString("refresh_token"), System.currentTimeMillis() + answer.getLong("expires_in") * 1000)
+    }
+
+    fun watching(login: MalLogin): List<Anime> {
+        val list = call("GET", "$api/users/@me/animelist?status=watching&sort=list_updated_at&limit=100&nsfw=true&fields=list_status,num_episodes,alternative_titles", login).getJSONArray("data")
+        return (0 until list.length()).map { list.getJSONObject(it) }.map { anime(it.getJSONObject("node"), it.optJSONObject("list_status")) }
+    }
+
+    fun search(login: MalLogin, text: String): List<Anime> {
+        val list = call("GET", "$api/anime?limit=10&nsfw=true&fields=num_episodes,my_list_status,alternative_titles&q=" + URLEncoder.encode(text.take(64), "UTF-8"), login).getJSONArray("data")
+        return (0 until list.length()).map { list.getJSONObject(it).getJSONObject("node") }.map { anime(it, it.optJSONObject("my_list_status")) }
+    }
+
+    /** Trägt die gesehenen Folgen ein; mit der letzten wird der Anime abgeschlossen. */
+    fun watched(login: MalLogin, anime: Anime, episodes: Int): Anime {
+        val count = if (anime.total > 0) episodes.coerceIn(0, anime.total) else maxOf(episodes, 0)
+        val status = if (anime.total > 0 && count == anime.total) "completed" else "watching"
+        call("PUT", "$api/anime/${anime.id}/my_list_status", login, mapOf("num_watched_episodes" to "$count", "status" to status))
+        return anime.copy(watched = count, status = status)
+    }
+
+    private fun anime(node: JSONObject, status: JSONObject?) = Anime(
+        node.getInt("id"), node.optJSONObject("alternative_titles")?.optString("en")?.ifEmpty { null } ?: node.getString("title"),
+        node.optJSONObject("main_picture")?.optString("medium"), status?.optInt("num_episodes_watched") ?: 0, node.optInt("num_episodes"), status?.optString("status").orEmpty(),
+    )
+
+    private fun call(method: String, url: String, login: MalLogin?, fields: Map<String, String>? = null): JSONObject {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000; requestMethod = method; instanceFollowRedirects = false }
+        try {
+            if (login != null) connection.setRequestProperty("Authorization", "Bearer ${login.access}")
+            if (fields != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                connection.outputStream.use { it.write(LoungeClient.form(fields).toByteArray()) }
+            }
+            val status = connection.responseCode
+            if (status != 200) throw LoungeException("MyAnimeList antwortet mit $status", status)
+            return JSONObject(connection.inputStream.reader().use { it.readText() })
+        } finally { connection.disconnect() }
+    }
+
+    companion object {
+        const val REDIRECT = "betterstreaming://mal"
+        fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(64).also(SecureRandom()::nextBytes))
+    }
+}

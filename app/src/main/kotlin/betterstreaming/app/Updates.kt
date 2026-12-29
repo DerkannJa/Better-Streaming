@@ -117,7 +117,7 @@ object Updates {
                 load(context, latest, file)
             }
             state.value = UpdateUi(UpdateUi.Step.READY, latest)
-            if (installNow(trigger, visible || PlayerService.running, context.packageManager.canRequestPackageInstalls(), prefs(context).getInt("bestaetigen", 0) == latest)) {
+            if (installNow(trigger, visible || PlayerService.running || WebCastService.running, context.packageManager.canRequestPackageInstalls(), prefs(context).getInt("bestaetigen", 0) == latest)) {
                 install(context, latest, file)
             }
         } catch (e: Exception) {

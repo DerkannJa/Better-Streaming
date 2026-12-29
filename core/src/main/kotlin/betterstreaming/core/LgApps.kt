@@ -26,6 +26,16 @@ class LgApps(private val line: Line, private var key: String, private val onKey:
         return app.optString("title", service.label)
     }
 
+    /** Spielt eine Videoadresse im Mediaplayer des Fernsehers. */
+    fun video(url: String, type: String, title: String) {
+        register()
+        val answer = request("media.viewer/open", JSONObject().put("target", url).put("title", title).put("mimeType", type))
+        check(answer.optBoolean("returnValue", true)) { "Das Video lässt sich dort nicht öffnen" }
+    }
+
+    /** „play“, „pause“ oder „stop“. */
+    fun media(command: String) { register(); request("media.controls/$command", JSONObject()) }
+
     private fun content(service: Service, url: String): Pair<String, Any>? {
         if (service != Service.NETFLIX) return "params" to JSONObject().put("contentTarget", url)
         val id = Regex("""/(?:title|watch)/(\d+)""").find(url)?.groupValues?.get(1) ?: return null

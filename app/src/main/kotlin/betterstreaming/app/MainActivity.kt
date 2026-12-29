@@ -23,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.SmartDisplay
@@ -41,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import betterstreaming.core.MyAnimeList
 import betterstreaming.core.YouTubeLink
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -50,13 +52,14 @@ class MainActivity : ComponentActivity() {
     private val remote get() = (application as StreamingApp).remote
     private var page by mutableStateOf(Page.YOUTUBE)
     private var pick by mutableStateOf(false)
+    private var shared by mutableStateOf<SharedPage?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
         if (savedInstanceState == null) openList(intent)
-        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }) { page = it } } }
+        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, shared) { page = it } } }
         if (!BuildConfig.DEBUG && savedInstanceState == null) {
             Updates.news(this)?.let(remote::report)
             installIfAsked(intent)
@@ -78,6 +81,9 @@ class MainActivity : ComponentActivity() {
     private fun openList(intent: Intent) {
         if (intent.action == Watchlist.OPEN) page = Page.TITLES
         if (intent.action == PICK) pick = true
+        if (intent.action == WEB) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { shared = SharedPage(it, System.nanoTime()); page = Page.WEB }
+        // Rückkehr von der Anmeldung im Browser.
+        if (intent.dataString?.startsWith(MyAnimeList.REDIRECT) == true) { (application as StreamingApp).anime.finish(intent.dataString!!); page = Page.TITLES }
     }
 
     /** Kommt von der Meldung „Update ist bereit“. */
@@ -117,16 +123,18 @@ class MainActivity : ComponentActivity() {
         else -> null
     }
 
-    companion object { const val PICK = "betterstreaming.PICK" }
+    companion object { const val PICK = "betterstreaming.PICK"; const val WEB = "betterstreaming.WEB" }
 }
 
 private enum class Page(val label: String, val icon: ImageVector) {
-    YOUTUBE("YouTube", Icons.Default.SmartDisplay), TITLES("Filme & Serien", Icons.Default.Movie)
+    YOUTUBE("YouTube", Icons.Default.SmartDisplay), TITLES("Filme & Serien", Icons.Default.Movie), WEB("Web", Icons.Default.Language)
 }
 
 @Composable
-private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, onPage: (Page) -> Unit) {
+private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, shared: SharedPage?, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
+    val app = LocalContext.current.applicationContext as StreamingApp
+    val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
     var search by remember { mutableStateOf<String?>(null) }
@@ -154,6 +162,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
             if (!fullscreen) Column {
                 UpdateBar()
                 Player(ui, remote)
+                WebPlayer(webUi, app.webCast)
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
                         ShortNavigationBarItem(page == p, { onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
@@ -173,7 +182,11 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 if (page == Page.YOUTUBE && !fullscreen && cast.end >= 0) {
                     CastButton(ui, Modifier.align(Alignment.TopEnd).padding(end = cast.end.dp), cast.dark) { onPicking(true) }
                 }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, (LocalContext.current.applicationContext as StreamingApp).watchlist, Modifier.fillMaxSize(), { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
+                // Entsteht erst beim ersten Besuch und bleibt dann stehen.
+                var webUsed by remember { mutableStateOf(false) }
+                if (page == Page.WEB) webUsed = true
+                if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }) { waiting = it }
+                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }

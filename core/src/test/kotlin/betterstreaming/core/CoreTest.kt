@@ -437,4 +437,98 @@ class CoreTest {
             tv.join()
         }
     }
+
+    private fun web(handler: (com.sun.net.httpserver.HttpExchange) -> Unit) = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        createContext("/") { x -> x.use { handler(it) } }; start()
+    }
+    private fun com.sun.net.httpserver.HttpExchange.say(status: Int, body: String) { val b = body.toByteArray(); sendResponseHeaders(status, if (b.isEmpty()) -1 else b.size.toLong()); if (b.isNotEmpty()) responseBody.write(b) }
+    private fun get(url: String, range: String? = null) = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { if (range != null) setRequestProperty("Range", range) }
+
+    @Test fun `Webvideos erkennen`() {
+        assertTrue(WebVideo.matches("https://video.twimg.com/x/pl/a.m3u8?tag=1")); assertTrue(WebVideo.matches("https://a.b/c.MP4"))
+        for (no in listOf("blob:https://x.com/1", "https://a.b/seg1.ts", "https://a.b/c.m4s", "https://a.b/?f=x.mp4", "file:///a.mp4")) assertFalse(WebVideo.matches(no), no)
+    }
+
+    @Test fun `Weitergabe schreibt Uebersichten um, reicht Bereiche durch und schuetzt das Heimnetz`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val site = web { x ->
+            seen += "${x.requestURI.path} ${x.requestHeaders.getFirst("Referer")} ${x.requestHeaders.getFirst("Cookie")}"
+            when (x.requestURI.path) {
+                "/m.m3u8" -> x.say(200, "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"ton.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\n/hd/v.m3u8\n")
+                "/hd/v.m3u8" -> x.say(200, "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\n1.m4s\n")
+                "/hd/1.m4s" -> { x.responseHeaders.add("Location", "/ende.bin"); x.say(302, "") }
+                "/ende.bin" -> if (x.requestHeaders.getFirst("Range") == "bytes=0-2") { x.responseHeaders.add("Content-Range", "bytes 0-2/9"); x.say(206, "abc") } else x.say(200, "abcdefghi")
+                else -> x.say(403, "")
+            }
+        }
+        val base = "http://127.0.0.1:${site.address.port}"
+        val headers = { url: String, page: String -> mapOf("Referer" to page, "Cookie" to "fuer=" + url.substringAfterLast('/')) }
+        val video = WebVideo("$base/m.m3u8", "https://seite.example/1", "T")
+        Relay(headers) { true }.use { relay ->
+            assertEquals(Playlist(listOf("$base/ton.m3u8", "$base/hd/v.m3u8"), true), relay.inspect(video))
+            val start = relay.address(video, "127.0.0.1"); val root = java.net.URL(start).run { "http://$host:$port" }
+            val master = get(start); val text = master.inputStream.reader().readText()
+            assertEquals("*", master.getHeaderField("Access-Control-Allow-Origin")); assertFalse(base in text)
+            val variant = get(root + text.lines().first { it.startsWith("/") }).inputStream.reader().readText()
+            val part = root + variant.lines().first { it.startsWith("/") }
+            get(part, "bytes=0-2").run { assertEquals(206, responseCode); assertEquals("bytes 0-2/9", getHeaderField("Content-Range")); assertEquals("abc", inputStream.reader().readText()) }
+            assertEquals("abcdefghi", get(part).inputStream.reader().readText())
+            assertTrue("/ende.bin https://seite.example/1 fuer=ende.bin" in seen)
+            assertEquals(404, get("$root/falsch/${start.substringAfter(root).split('/')[2]}/v.m3u8").responseCode)
+        }
+        Relay(headers).use { relay -> assertEquals(502, get(relay.address(video, "127.0.0.1")).responseCode) }
+        for (a in listOf("192.168.178.1", "10.0.0.1", "127.0.0.1", "100.64.1.1", "169.254.1.1", "::1", "fd00::1")) assertFalse(Relay.public(java.net.InetAddress.getByName(a)), a)
+        assertTrue(Relay.public(java.net.InetAddress.getByName("8.8.8.8")))
+        site.stop(0)
+    }
+
+    @Test fun `Chromecast spielt eine Videoadresse und laesst sich steuern`() = ServerSocket(0).use { server ->
+        val seen = java.util.concurrent.LinkedBlockingQueue<org.json.JSONObject>()
+        thread(isDaemon = true) { server.accept().use { s ->
+            val input = DataInputStream(s.getInputStream())
+            fun say(from: String, json: String) = s.getOutputStream().write(CastLauncher.frame(CastLauncher.encode(CastLauncher.Message(from, "sender-0", "n", json))))
+            fun status(state: String, more: String = "") = say("web-1", """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":7,"playerState":"$state","currentTime":3,"media":{"duration":60}$more}]}""")
+            while (true) {
+                val m = CastLauncher.decode(ByteArray(input.readInt()).also(input::readFully)); val json = org.json.JSONObject(m.payload); seen += json
+                when (json.getString("type")) {
+                    "LAUNCH" -> say("receiver-0", """{"type":"RECEIVER_STATUS","status":{"applications":[{"appId":"CC1AD845","transportId":"web-1"}]}}""")
+                    "LOAD" -> status("PLAYING"); "PAUSE" -> status("PAUSED"); "STOP" -> status("IDLE", ""","idleReason":"CANCELLED"""")
+                }
+            }
+        } }
+        val states = java.util.concurrent.LinkedBlockingQueue<MediaState>()
+        val cast = CastMedia(Socket("127.0.0.1", server.localPort)) { states += it }
+        val run = thread { cast.run("http://h/v.m3u8", "application/x-mpegURL", "T", true) }
+        fun next() = states.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(MediaState(MediaState.Status.PLAYING, 3.0, 60.0), next())
+        cast.pause(); assertEquals(MediaState.Status.PAUSED, next()?.status)
+        cast.stop(); assertEquals(MediaState.Status.ENDED, next()?.status)
+        run.join(5_000); assertFalse(run.isAlive)
+        val load = seen.first { it.getString("type") == "LOAD" }.getJSONObject("media")
+        assertEquals("fmp4", load.getString("hlsSegmentFormat")); assertEquals(7, seen.first { it.getString("type") == "PAUSE" }.getInt("mediaSessionId"))
+        cast.close()
+    }
+
+    @Test fun `MyAnimeList anmelden und Folgen eintragen`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = web { x ->
+            seen += "${x.requestMethod} ${x.requestURI.path} ${x.requestHeaders.getFirst("Authorization")} ${x.requestBody.reader().readText()}"
+            x.say(200, when {
+                x.requestURI.path.endsWith("token") -> """{"access_token":"A","refresh_token":"R","expires_in":3600}"""
+                x.requestMethod == "PUT" -> "{}"
+                else -> """{"data":[{"node":{"id":5,"title":"Sousou no Frieren","alternative_titles":{"en":"Frieren"},"num_episodes":28},"list_status":{"status":"watching","num_episodes_watched":27}}]}"""
+            })
+        }
+        val url = "http://127.0.0.1:${server.address.port}"; val mal = MyAnimeList("ID", url, url)
+        val verifier = MyAnimeList.secret(); assertTrue(verifier.length in 43..128); assertTrue("code_challenge=$verifier" in mal.page(verifier, "S"))
+        assertNull(mal.login("betterstreaming://mal?code=C&state=fremd", verifier, "S")); assertNull(mal.login("betterstreaming://mal?error=access_denied&state=S", verifier, "S"))
+        assertEquals(0, seen.size)
+        val login = mal.login("betterstreaming://mal?code=C&state=S", verifier, "S")!!
+        assertTrue("code=C" in seen.last() && "code_verifier=$verifier" in seen.last())
+        val anime = mal.watching(login).single(); assertEquals(Anime(5, "Frieren", null, 27, 28, "watching"), anime)
+        assertEquals("completed", mal.watched(login, anime, 40).status)
+        assertEquals("PUT /anime/5/my_list_status Bearer A num_watched_episodes=28&status=completed", seen.last())
+        server.stop(0)
+    }
 }
