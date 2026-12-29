@@ -46,10 +46,10 @@ private class SlowException(val reason: String) : Exception("MyAnimeList nimmt g
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
 
 /** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. [signIn]: neu anmelden könnte helfen.
- * [extra]: [plan] stammt aus einem weiteren Account. [step]: geprüfte und alle Staffeln. */
+ * [extra]: [plan] stammt aus einem weiteren Account. [step]: geprüfte und alle Staffeln. [played]: letzter Tag je Serie. */
 data class CrunchyUi(
     val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null, val signIn: Boolean = false, val extra: Boolean = false, val step: Pair<Int, Int>? = null,
-    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(),
+    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(), val played: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -64,7 +64,7 @@ class CrunchySync(
     private val fetch: (known: Set<String>, since: String) -> CrunchyHistory = { known, since -> CrunchyPage.read(app, known, since) },
 ) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
-    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled")))
+    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled"), played = played()))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
 
     fun connect(history: CrunchyHistory) {
@@ -86,7 +86,7 @@ class CrunchySync(
             val starts = starts()
             val history = fetchExtra(starts.keys)
             if (history.profile != account.profile) throw UnclearException("Das Profil hat sich geändert, bitte noch einmal versuchen.")
-            remember(history.starts)
+            remember(history.starts); remember(history.rows)
             val news = CrunchyMatch.merge(CrunchyMatch.read(history.rows, starts + history.starts)).filter(::isNew)
             // Die Anmeldung dieses Accounts ist danach weg, deshalb geht es hier nicht von selbst weiter.
             try { work(news, false, extra = true) } catch (e: SlowException) {
@@ -101,6 +101,13 @@ class CrunchySync(
 
     private fun starts() = prefs.all.filterKeys { it.startsWith("first:") }.entries.associate { it.key.removePrefix("first:") to it.value as Int }
     private fun remember(starts: Map<String, Int>) = prefs.edit { starts.forEach { (season, first) -> putInt("first:$season", first) } }
+    private fun played(): Map<String, String> = runCatching { JSONObject(prefs.getString("played", "{}")!!).let { o -> o.keys().asSequence().associateWith(o::getString) } }.getOrDefault(emptyMap())
+    private fun remember(rows: JSONArray) {
+        val old = played(); val new = CrunchyMatch.played(rows)
+        val all = (old.keys + new.keys).associateWith { maxOf(old[it].orEmpty(), new[it].orEmpty()) }
+        prefs.edit { putString("played", JSONObject(all).toString()) }
+        live.update { it.copy(played = all) }
+    }
     private fun isNew(seen: Seen) = seen.episode > maxOf(prefs.getInt("done:${seen.season}", 0), prefs.getInt("done:${seen.key}", 0)) && !ignored(seen)
 
     /** Beim Öffnen der Seite, falls der letzte Abgleich etwas her ist. */
@@ -117,9 +124,9 @@ class CrunchySync(
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
             val rules = prefs.all.keys.filter { it.startsWith("rule:") && '|' !in it }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
-            val history = fetch(starts.keys, if (!agreed || unnamed) "" else prefs.getString("newest", "")!!)
+            val history = fetch(starts.keys, if (!agreed || unnamed || !prefs.contains("played")) "" else prefs.getString("newest", "")!!)
             if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
-            remember(history.starts)
+            remember(history.starts); remember(history.rows)
             val all = starts + history.starts
             val recent = CrunchyMatch.read(history.rows, all)
             repair(recent)

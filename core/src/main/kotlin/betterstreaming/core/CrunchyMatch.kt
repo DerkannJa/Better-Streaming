@@ -129,6 +129,17 @@ object CrunchyMatch {
         same.maxBy { it.episode }.let { top -> top.copy(first = top.first ?: same.mapNotNull { it.first }.minOrNull()) }
     }
 
+    /** Letzter Tag je Serie, auch bei nur angefangenen Folgen. */
+    fun played(rows: JSONArray): Map<String, String> = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+        .map { plain(it.optString("series")) to it.optString("played") }.filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+
+    /** Wann zuletzt etwas aus der Serie von [anime] lief, egal welche Staffel. */
+    fun last(anime: Anime, played: Map<String, String>): String? {
+        val names = (anime.names + anime.name).map(::plain)
+        return played.filterKeys { s -> names.any { it == s || it.startsWith("$s ") } }.values.maxOrNull()
+    }
+
     val ID = Regex("[A-Za-z0-9]{1,40}")
 
     fun write(seen: Seen): JSONObject = JSONObject().put("season", seen.season).put("series", seen.series).put("title", seen.title).put("number", seen.number)

@@ -707,4 +707,20 @@ class StartTest {
             s.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle(); assertEquals(1, returns)
         }
     }
+
+    @Test fun `Letzter Tag je Serie wird einmal ganz geholt und bleibt gemerkt`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        // Stand vor dem Update: schon abgeglichen, aber ohne gemerkte Tage.
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("newest", "2026-12-20T10:00:00Z").putInt("done:GA", 6).commit()
+        fun row(day: String) = org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 6).put("played", day).put("watched", true)
+        val asked = mutableListOf<String>(); var day = "2026-05-01T10:00:00Z"
+        val sync = CrunchySync(app, list) { _, since -> asked += since; CrunchyHistory("P", org.json.JSONArray(listOf(row(day))), emptyMap()) }
+        sync.sync(); day = "2026-04-01T10:00:00Z"; sync.sync()
+        assertEquals(listOf("", "2026-12-20T10:00:00Z"), asked); assertTrue(mal.sent.isEmpty())
+        assertEquals(mapOf("alpha" to "2026-05-01T10:00:00Z"), CrunchySync(app, list) { _, _ -> error("") }.ui.value.played)
+        // Von Hand eingetragen zählt ebenfalls als gesehen.
+        list.watched(betterstreaming.core.Anime(1, "Alpha", null, 4, 12, "watching"), 5); until({ list.ui.value }) { list.ui.value.byHand[1] == java.time.LocalDate.now().toString() }
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
 }

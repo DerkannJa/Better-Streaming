@@ -651,4 +651,12 @@ class CoreTest {
         for (bad in listOf("", ""","externalIds":{"imdbId":null}""", ""","externalIds":{"imdbId":"../boese"}""")) assertEquals("https://www.imdb.com/find/?q=A+%26+B+2023", parse(bad))
         assertNull(parse("", "null"))
     }
+
+    @Test fun `Pausiert nach 60 Tagen, Verlauf schlaegt Eintragsdatum`() {
+        val day = java.time.LocalDate.of(2026, 12, 29); val a = Anime(1, "Slime Season 2", null, 3, 12, "watching", touched = "2026-12-29T10:00:00+00:00")
+        fun row(series: String, played: String) = org.json.JSONObject().put("series", series).put("played", played).put("watched", false)
+        val played = CrunchyMatch.played(org.json.JSONArray(listOf(row("Slime", "2026-01-05T10:00:00Z"), row("Slime", "2026-03-01T10:00:00Z"), row("Sli", "2026-12-28T10:00:00Z"), row("", "2026-12-28T10:00:00Z"))))
+        assertEquals("2026-03-01T10:00:00Z", CrunchyMatch.last(a, played)); assertNull(CrunchyMatch.last(a.copy(name = "Andere"), played))
+        assertTrue(a.paused("2026-03-01T10:00:00Z", day)); assertFalse(a.paused(null, day)); assertFalse(a.paused("2026-10-30", day)); assertTrue(a.paused("2026-10-29", day)); assertFalse(a.copy(touched = "").paused(null, day))
+    }
 }

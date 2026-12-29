@@ -23,19 +23,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.*
 import coil3.compose.AsyncImage
+import java.time.LocalDate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null)
+data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null, val byHand: Map<Int, String> = emptyMap())
 
 /** Verbindung zu MyAnimeList. Anmeldung nur auf deren Seite; die Schlüssel liegen in der App und nicht in der Sicherung. */
 class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it, gap = 350) }) {
     private val prefs = app.getSharedPreferences("mal", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val live = MutableStateFlow(AnimeUi(prefs.contains("access")))
+    private val live = MutableStateFlow(AnimeUi(prefs.contains("access"), byHand = byHand()))
     val ui: StateFlow<AnimeUi> = live.asStateFlow()
     val client get() = prefs.getString("client", "").orEmpty()
 
@@ -57,8 +58,13 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
 
     fun watched(anime: Anime, episodes: Int) = work("${anime.name} nicht eingetragen") {
         val now = make(client).watched(login(), anime, episodes)
+        prefs.edit().putString("hand:${now.id}", LocalDate.now().toString()).apply()
+        live.update { it.copy(byHand = byHand()) }
         live.update { old -> old.copy(list = if (now.status == "completed") old.list.filter { it.id != now.id } else listOf(now) + old.list.filter { it.id != now.id }) }
     }
+
+    /** Tag des letzten Eintrags von Hand in dieser App. */
+    private fun byHand() = prefs.all.filterKeys { it.startsWith("hand:") }.entries.associate { it.key.removePrefix("hand:").toInt() to it.value as String }
 
     /** Für den Abgleich: blockiert und wirft bei Fehlern. */
     internal fun <T> use(block: MyAnimeList.(MalLogin) -> T): T = make(client).block(login())
@@ -102,7 +108,8 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
         else {
-            val (through, now) = ui.list.partition { it.upToDate() }
+            val (through, rest) = ui.list.partition { it.upToDate() }
+            val (paused, now) = rest.partition { a -> a.paused(listOfNotNull(CrunchyMatch.last(a, sync.played), ui.byHand[a.id]).maxOrNull()) }
             Fold("schaue", "Schaue ich gerade (${now.size})", inner = true) {
                 if (now.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
                 now.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
@@ -111,6 +118,10 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
             // Kommt eine neue Folge oder Staffel dazu, wandert der Anime von selbst zurück nach oben.
             if (through.isNotEmpty()) Fold("aktuell", "Auf dem neuesten Stand (${through.size})", inner = true) {
                 through.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+            }
+            if (paused.isNotEmpty()) Fold("pausiert", "Pausiert (${paused.size})", inner = true) {
+                Text("Seit über 60 Tagen nichts gesehen. Schaust du weiter, stehen sie wieder oben.", style = MaterialTheme.typography.bodySmall)
+                paused.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
             }
             CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
         }

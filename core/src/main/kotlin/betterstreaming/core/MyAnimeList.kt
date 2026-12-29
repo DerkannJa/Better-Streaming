@@ -13,11 +13,15 @@ import org.json.JSONObject
 /** Anmeldung bei MyAnimeList. [until]: Ablauf in Millisekunden. */
 data class MalLogin(val access: String, val refresh: String, val until: Long)
 
-/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. [airing]: läuft gerade. */
+/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. [airing]: läuft gerade. [touched]: letzte Änderung des Eintrags. */
 data class Anime(
     val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String,
-    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "", val airing: Boolean = false,
+    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "", val airing: Boolean = false, val touched: String = "",
 ) {
+    /** Länger nichts gesehen. [last]: zuletzt gesehen, falls bekannt; sonst zählt die letzte Änderung. Ohne Datum gilt nichts als pausiert. */
+    fun paused(last: String?, today: LocalDate = LocalDate.now()): Boolean =
+        runCatching { LocalDate.parse((last ?: touched).take(10)) }.getOrNull()?.let { ChronoUnit.DAYS.between(it, today) > 60 } ?: false
+
     /** Nichts mehr offen: alles gesehen oder, bei laufenden Serien, bis zur Folge dieser Woche (geschätzt ab dem Start, MyAnimeList nennt sie nicht). */
     fun upToDate(today: LocalDate = LocalDate.now()): Boolean {
         if (total > 0 && watched >= total) return true
@@ -88,7 +92,7 @@ class MyAnimeList(private val client: String, private val site: String = "https:
             more.optString("en").ifEmpty { null }?.let(::add)
             more.optJSONArray("synonyms")?.let { list -> (0 until list.length()).forEach { add(list.getString(it)) } }
         },
-        node.optString("start_date"), node.optString("media_type"), node.optString("status") == "currently_airing",
+        node.optString("start_date"), node.optString("media_type"), node.optString("status") == "currently_airing", status?.optString("updated_at").orEmpty(),
     )
 
     /** Bei langen Listen bremst MyAnimeList manchmal; Abfragen warten dann kurz und versuchen es noch einmal. */
