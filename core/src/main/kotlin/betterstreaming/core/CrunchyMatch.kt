@@ -1,6 +1,8 @@
 package betterstreaming.core
 
 import java.text.Normalizer
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -122,21 +124,22 @@ object CrunchyMatch {
         val season = r.optString("season"); val episode = r.optInt("episode")
         if (!r.optBoolean("watched") || !ID.matches(season) || episode < 1 || r.optString("series").isBlank()) null
         else Seen(season, r.getString("series"), r.optString("title"), r.optInt("number", 1), episode, r.optString("played"), starts[season],
-            r.optJSONObject("days")?.let { d -> d.keys().asSequence().filter { it.toIntOrNull() != null }.associate { it.toInt() to d.getString(it) } } ?: r.optString("played").take(10).takeIf(DAY::matches)?.let { mapOf(episode to it) }.orEmpty())
+            r.optJSONObject("days")?.let { d -> d.keys().asSequence().filter { it.toIntOrNull() != null }.associate { it.toInt() to d.getString(it) } } ?: day(r.optString("played"))?.let { mapOf(episode to it) }.orEmpty())
     }.groupBy { it.season }.map { (_, all) -> all.maxBy { it.episode }.copy(days = days(all)) }
 
     /** Je Folge zählt der früheste Tag. */
     private fun days(all: List<Seen>): Map<Int, String> = all.flatMap { it.days.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.min() }
     private val DAY = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+    /** Kalendertag vor Ort; Crunchyroll nennt Weltzeit, spät abends wäre das sonst der falsche Tag. */
+    private fun day(played: String): String? = runCatching { OffsetDateTime.parse(played).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString() }.getOrNull() ?: played.take(10).takeIf(DAY::matches)
 
-    /** Beginn und Ende je Teil, soweit erste und letzte Folge im Verlauf stehen. [parts] wie von [place]. */
+    /** Je Teil der früheste belegte Tag, auch wenn die ersten Folgen fehlen, und der Tag der letzten Folge. [parts] wie von [place]. */
     fun dates(seen: Seen, parts: List<Pair<Anime, Int>>): List<Pair<String?, String?>> {
         var before = seen.episode - parts.sumOf { it.second }
         return parts.map { (anime, reached) ->
-            val begun = seen.days[before + 1]; val ended = if (anime.total in 1..reached) seen.days[before + anime.total] else null
+            val begun = seen.days.filterKeys { it in before + 1..before + reached }.values.minOrNull(); val ended = if (anime.total in 1..reached) seen.days[before + anime.total] else null
             before += reached
-            // Später noch einmal von vorn angefangen: Crunchyroll kennt den ersten Beginn dann nicht mehr.
-            begun?.takeIf { ended == null || it <= ended } to ended
+            begun to ended
         }
     }
 

@@ -88,12 +88,12 @@ class CrunchySync(
             val history = fetchExtra(starts.keys)
             if (history.profile != account.profile) throw UnclearException("Das Profil hat sich geändert, bitte noch einmal versuchen.")
             remember(history.starts); remember(history.rows)
-            val news = CrunchyMatch.merge(CrunchyMatch.read(history.rows, starts + history.starts)).filter(::isNew)
+            val news = CrunchyMatch.merge(CrunchyMatch.read(history.rows, starts + history.starts)).filterNot(::ignored)
             // Die Anmeldung dieses Accounts ist danach weg, deshalb geht es hier nicht von selbst weiter.
             try { work(news, false, extra = true) } catch (e: SlowException) {
                 throw UnclearException("MyAnimeList nimmt gerade nichts mehr an (${e.reason}). Trag das Gefundene ein und übernimm den Account später noch einmal, Erledigtes wird dann übersprungen.")
             }
-            if (live.value.plan.isEmpty()) throw UnclearException(if (news.isEmpty()) "Von dort gibt es nichts Neues einzutragen." else "Von dort ließ sich nichts Neues sicher zuordnen.")
+            if (live.value.plan.isEmpty()) throw UnclearException("Von dort gibt es nichts Neues einzutragen.")
         } finally { CrunchyPage.forgetExtra() }
     }
 
@@ -125,7 +125,7 @@ class CrunchySync(
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
             val rules = prefs.all.keys.filter { it.startsWith("rule:") && '|' !in it }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
-            val history = fetch(starts.keys, if (!agreed || unnamed || !prefs.contains("played") || !prefs.contains("dates")) "" else prefs.getString("newest", "")!!)
+            val history = fetch(starts.keys, if (!agreed || unnamed || !prefs.contains("played") || !prefs.contains("dates2")) "" else prefs.getString("newest", "")!!)
             if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
             remember(history.starts); remember(history.rows)
             val all = starts + history.starts
@@ -135,12 +135,12 @@ class CrunchySync(
             prefs.edit { putBoolean("named", true) }
             // Offenes noch einmal versuchen, auch wenn es im kurzen Verlauf nicht mehr steht.
             val waiting = live.value.open.map { it.copy(first = all[it.season]) }
-            val news = CrunchyMatch.merge(recent + waiting).filter { isNew(it) || agreed && !ignored(it) && !prefs.contains("dated:${it.key}") }
+            val news = CrunchyMatch.merge(recent + waiting).filter { isNew(it) || agreed && !ignored(it) && !prefs.contains("dated2:${it.key}") }
             work(news, agreed)
             val now = System.currentTimeMillis()
             // Erst nach dem Eintragen: Bricht etwas ab, liest der nächste Lauf dieselbe Strecke noch einmal.
             val newest = (0 until history.rows.length()).mapNotNull { history.rows.optJSONObject(it)?.optString("played") }.filter(DATE::matches).maxOrNull()
-            prefs.edit { putLong("last", now); if (agreed) putBoolean("dates", true); if (newest != null && newest > prefs.getString("newest", "")!!) putString("newest", newest) }
+            prefs.edit { putLong("last", now); if (agreed) putBoolean("dates2", true); if (newest != null && newest > prefs.getString("newest", "")!!) putString("newest", newest) }
             live.update { it.copy(last = now) }
         }
     }
@@ -162,14 +162,16 @@ class CrunchySync(
             val missing = parts.filter { (entry, episode) -> new && entry.status != "completed" && (entry.watched < episode || entry.total in 1..episode) }
             val dates = CrunchyMatch.dates(seen, parts)
             // Auch bei schon Eingetragenem fehlen Beginn und Ende vielleicht noch.
-            val changes = parts.zip(dates).filter { (part, days) -> part in missing || agreed && (days.first != null || days.second != null) }
-            if (changes.isEmpty()) done(seen, agreed)
+            val changes = parts.zip(dates).filter { (part, days) -> part in missing || (agreed || extra) && (earlier("begun", part.first.id, days.first) || earlier("ended", part.first.id, days.second)) }
+            if (changes.isEmpty()) done(seen, agreed || extra)
             for ((part, days) in changes) {
                 val (entry, episode) = part
                 // Zwei Fassungen derselben Staffel (Original und Synchro) sind eine Änderung.
                 val twin = plan.indexOfFirst { it.anime.id == entry.id }
-                val change = CrunchyChange(seen, entry, episode, days.first, days.second, new)
-                if (twin < 0) plan += change else if (plan[twin].episode < episode) plan[twin] = change
+                val change = CrunchyChange(seen, entry, episode, days.first, days.second, part in missing)
+                if (twin < 0) plan += change else plan[twin] = plan[twin].let { old ->
+                    (if (old.count != change.count) listOf(old, change).first { it.count } else if (old.episode < episode) change else old).copy(begun = listOfNotNull(old.begun, change.begun).minOrNull(), ended = listOfNotNull(old.ended, change.ended).minOrNull(), count = old.count || change.count)
+                }
             }
             // Bei langen Verläufen zwischendurch eintragen, damit ein Abbruch nicht alles kostet.
             if (agreed && plan.size >= 20) { failed += write(plan); plan.clear() }
@@ -231,14 +233,17 @@ class CrunchySync(
             try {
                 anime.use { login ->
                     val now = find(login, change.anime.id)
-                    // Eigene Daten bleiben stehen; ersetzt wird nur, was leer ist oder beim Eintragen von selbst auf den Tag gesetzt wurde.
-                    fun fill(old: String, new: String?) = new?.takeIf { old.isEmpty() || old > it && old == now.touched.take(10) }
-                    val begun = fill(now.begun, change.begun); val ended = fill(now.ended, change.ended)
+                    // Belegte Tage ersetzen auch von Hand Eingetragenes. War der Eintrag schon vorher abgeschlossen, lief es bei Crunchyroll nur noch einmal.
+                    fun proven(kind: String, new: String?) = new?.takeIf { earlier(kind, now.id, it) && !(now.status == "completed" && now.touched.isNotEmpty() && it > now.touched.take(10)) }
+                    val end = proven("ended", change.ended)
+                    val start = proven("begun", change.begun)?.takeIf { first -> (end ?: now.ended).let { it.isEmpty() || first.take(it.length) <= it } }
+                    val begun = start?.takeIf { it != now.begun }; val ended = end?.takeIf { it != now.ended }
                     if (change.count && now.status != "completed" && (now.watched < change.episode || now.total in 1..change.episode)) {
                         watched(login, now, change.episode, begun, ended)
                         change.ended?.takeIf { it >= LocalDate.now().minusDays(3).toString() }?.let { finished += now.name }
-                    // Vor dem Verlauf eingetragen: dann lief es dort nur noch einmal.
-                    } else if ((begun ?: ended) != null && (change.count || now.watched >= change.episode) && now.touched.take(10) >= (change.ended ?: change.begun).orEmpty()) dates(login, now, begun, ended)
+                    } else if ((begun ?: ended) != null) dates(login, now, begun, ended)
+                    // Erst nach dem Eintragen merken; ein weiterer Account kann die Tage dann nur noch nach vorn verschieben.
+                    prefs.edit { start?.let { putString("begun:${now.id}", it) }; end?.let { putString("ended:${now.id}", it) } }
                 }
             } catch (e: LoungeException) { if (skippable(e)) failed += change.seen to e.message.orEmpty() else throw e }
         }
@@ -249,9 +254,12 @@ class CrunchySync(
         return failed.distinctBy { it.first }
     }
 
+    /** Ob [day] früher liegt als alles, was der Verlauf bisher zu diesem Eintrag belegt. */
+    private fun earlier(kind: String, id: Int, day: String?) = day != null && prefs.getString("$kind:$id", null).let { it == null || day < it }
+
     private fun done(seen: Seen, dated: Boolean = true) = prefs.edit {
         for (id in listOf(seen.season, seen.key)) putInt("done:$id", maxOf(seen.episode, prefs.getInt("done:$id", 0)))
-        if (dated) putBoolean("dated:${seen.key}", true)
+        if (dated) putBoolean("dated2:${seen.key}", true)
     }
 
     /** Regeln gelten für alle Sprachfassungen. */
@@ -268,6 +276,9 @@ class CrunchySync(
         prefs.edit { putBoolean("agreed", true) }
         live.update { it.copy(plan = emptyList(), extra = false) }
     }
+
+    /** Nimmt eine reine Datumsänderung aus der Vorschau, ohne die Staffel auszublenden. */
+    fun drop(change: CrunchyChange) = live.update { ui -> ui.copy(plan = ui.plan - change) }
 
     /** Diese Staffel künftig nicht abgleichen. */
     fun ignore(seen: Seen) {

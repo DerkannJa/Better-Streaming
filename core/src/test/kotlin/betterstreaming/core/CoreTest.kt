@@ -666,9 +666,17 @@ class CoreTest {
         assertEquals(listOf("2026-01-01" to "2026-01-11", "2026-01-12" to "2026-01-23"), CrunchyMatch.dates(seen, listOf(a(1, 11) to 11, a(2, 12) to 12)))
         // Mitten in der Staffel, ohne erste Folge im Verlauf, und später neu begonnen.
         assertEquals(listOf("2026-01-01" to null), CrunchyMatch.dates(seen.copy(episode = 5), listOf(a(1, 11) to 5)))
-        assertEquals(listOf(null to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days - 1), listOf(a(1, 23) to 23)))
-        assertEquals(listOf(null to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days + (1 to "2026-06-01")), listOf(a(1, 23) to 23)))
+        assertEquals(listOf("2026-01-02" to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days - 1), listOf(a(1, 23) to 23)))
+        assertEquals(listOf("2026-01-02" to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days + (1 to "2026-06-01")), listOf(a(1, 23) to 23)))
         assertEquals(seen, CrunchyMatch.read(org.json.JSONArray(listOf(CrunchyMatch.write(seen))), mapOf("G" to 1)).single())
         assertEquals("2026-01-02", CrunchyMatch.merge(listOf(seen.copy(days = mapOf(1 to "2026-05-01")), seen.copy(season = "H", days = mapOf(1 to "2026-01-02")))).single().days[1])
+    }
+
+    @Test fun `Fehlen die ersten 700 Folgen, zaehlt die 701, bis der alte Account sie nachliefert`() {
+        val piece = Anime(21, "One Piece", null, 0, 0, "watching")
+        fun row(episode: Int, played: String) = org.json.JSONObject().put("season", "OP").put("series", "One Piece").put("title", "One Piece").put("number", 1).put("episode", episode).put("played", played).put("watched", true)
+        fun begun(vararg rows: org.json.JSONObject) = CrunchyMatch.read(org.json.JSONArray(rows.toList()), mapOf("OP" to 1)).single().let { CrunchyMatch.dates(it, listOf(piece to it.episode)).single() }
+        assertEquals("2024-06-01" to null, begun(row(703, "2024-06-03T12:00:00Z"), row(702, "2024-06-02T12:00:00Z"), row(701, "2024-06-01T12:00:00Z")))
+        assertEquals("2019-01-10" to null, begun(row(700, "2021-09-09T12:00:00Z"), row(2, "2019-01-11T12:00:00Z"), row(1, "2019-01-10T12:00:00Z")))
     }
 }

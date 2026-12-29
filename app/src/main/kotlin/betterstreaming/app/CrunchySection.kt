@@ -69,9 +69,9 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(c.anime.name)
-                        Text(if (c.anime.status.isEmpty()) "neu, Folge ${c.episode}" else "Folge ${c.anime.watched} auf ${c.episode}", style = MaterialTheme.typography.bodySmall)
+                        Text(if (!c.count) listOfNotNull(c.begun?.let { "Beginn ${german(it)}" }, c.ended?.let { "Ende ${german(it)}" }).joinToString() else if (c.anime.status.isEmpty()) "neu, Folge ${c.episode}" else "Folge ${c.anime.watched} auf ${c.episode}", style = MaterialTheme.typography.bodySmall)
                     }
-                    IconButton({ sync.ignore(c.seen) }, enabled = !ui.busy) { Icon(Icons.Default.Close, "${c.anime.name} nicht abgleichen") }
+                    IconButton({ if (c.count) sync.ignore(c.seen) else sync.drop(c) }, enabled = !ui.busy) { Icon(Icons.Default.Close, "${c.anime.name} nicht abgleichen") }
                 }
             }
             Button(sync::agree, Modifier.fillMaxWidth().padding(top = 8.dp).height(56.dp), enabled = !ui.busy) { Text(if (ui.extra) "Alle ${ui.plan.size} eintragen" else "Eintragen und automatisch weiterführen") }
@@ -164,6 +164,8 @@ private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClo
         }
     }
 }
+
+private fun german(day: String) = day.split('-').reversed().joinToString(".")
 
 /** Was man auch bei zugeklapptem Abschnitt wissen sollte. */
 internal fun CrunchyUi.hint(): String? = when {
