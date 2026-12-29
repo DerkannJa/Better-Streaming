@@ -307,11 +307,13 @@ class TvApps(private val shell: (String) -> String) {
         return last
     }
 
-    /** Öffnet eine Videoadresse in einem Player auf dem Fire TV; null, wenn keiner da ist, sonst dessen Kennung. */
-    fun video(url: String, type: String): String? {
+    /** Öffnet eine Videoadresse in einem Player auf dem Fire TV; null, wenn keiner da ist, sonst dessen Kennung. Was dort noch läuft, wird vorher beendet. [at]: Beginn in Sekunden, versteht nur VLC. */
+    fun video(url: String, type: String, at: Double = 0.0): String? {
         val app = PLAYERS.firstOrNull { it in installed(" -e") } ?: return null
         check(RELAY.matches(url) && TYPE.matches(type)) { "Ungültige Adresse" }
-        val answer = shell("am start -a android.intent.action.VIEW -d '$url' -t '$type' -p $app")
+        close(app)
+        val from = if (at > 0) " --ez from_start false --el position ${(at * 1000).toLong()}" else ""
+        val answer = shell("am start -a android.intent.action.VIEW -d '$url' -t '$type' -p $app$from")
         if ("Error" in answer || "Exception" in answer) throw LoungeException("Der Player startet nicht")
         return app
     }

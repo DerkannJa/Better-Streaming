@@ -340,10 +340,11 @@ class TvRemote(private val app: Context) {
     }
 
     /** Blockiert. Null, wenn am Fire TV keine der Dienst-Apps offen ist. */
-    internal fun firePlaying(tv: Tv): FirePlaying? = try {
-        keys.submit<FirePlaying?> {
-            try { FirePlaying.read(line(tv).shell(FirePlaying.ASK)).also { if (it != null) line(tv).prepare() } } catch (e: Exception) { closeLine(); throw e }
-        }.get(20, TimeUnit.SECONDS)
+    internal fun firePlaying(tv: Tv): FirePlaying? = onLine(tv) { FirePlaying.read(shell(FirePlaying.ASK))?.let { it.with(media()) } }
+
+    /** Blockiert. Benutzt die offene Leitung der Fernbedienung. */
+    internal fun <T> onLine(tv: Tv, block: FireLine.() -> T): T = try {
+        keys.submit<T> { try { line(tv).block() } catch (e: Exception) { closeLine(); throw e } }.get(20, TimeUnit.SECONDS)
     } catch (e: java.util.concurrent.ExecutionException) { throw e.cause as? Exception ?: e }
     private fun closeLine() { runCatching { line?.second?.close() }; line = null }
 

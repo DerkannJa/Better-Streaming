@@ -252,7 +252,6 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
     val p = ui.player
     val video = p.videoId ?: return
     var open by rememberSaveable { mutableStateOf(false) }
-    var drag by remember { mutableStateOf<Float?>(null) }
     val position by produceState(ui.shown.positionNow(), p, ui.shown.positionAt) {
         while (true) { value = ui.shown.positionNow(); delay(500) }
     }
@@ -278,13 +277,7 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
                 if (!open) PlayPause(p.status == Status.PAUSED, remote)
             }
             if (!open) return@Column
-            if (p.duration > 0) Slider(
-                value = drag ?: position.toFloat().coerceIn(0f, p.duration.toFloat()),
-                onValueChange = { drag = it },
-                onValueChangeFinished = { drag?.let { remote.seekTo(it.toDouble()) }; drag = null },
-                valueRange = 0f..p.duration.toFloat(),
-                modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "Stelle im Video" },
-            )
+            if (p.duration > 0) Timeline(position, p.duration, onSeek = remote::seekTo)
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                 IconButton(remote::previous) { Icon(Icons.Default.SkipPrevious, "Vorheriges Video") }
                 IconButton({ remote.jump(-10.0) }) { Icon(Icons.Default.Replay10, "10 Sekunden zurück") }
@@ -295,6 +288,20 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
             MoreControls(ui, remote)
         }
     }
+}
+
+/** Zeitstrahl zum Ziehen; beim Ziehen steht die gewählte Stelle darüber. */
+@Composable
+internal fun Timeline(position: Double, duration: Double, modifier: Modifier = Modifier, onSeek: (Double) -> Unit) = Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    drag?.let { Text(clock(it.toDouble()), style = MaterialTheme.typography.titleMedium) }
+    Slider(
+        value = drag ?: position.toFloat().coerceIn(0f, duration.toFloat()),
+        onValueChange = { drag = it },
+        onValueChangeFinished = { drag?.let { onSeek(it.toDouble()) }; drag = null },
+        valueRange = 0f..duration.toFloat(),
+        modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "Stelle im Video" },
+    )
 }
 
 @Composable

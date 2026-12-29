@@ -929,7 +929,7 @@ class StartTest {
     }
 
     /** Fire TV, der nur Text kennt. [quick]: Der Helfer startet dort. */
-    private class FakeStick(val quick: Boolean) : dadb.Dadb {
+    private class FakeStick(val quick: Boolean, val fragile: Boolean = false) : dadb.Dadb {
         val asked = mutableListOf<String>(); val typed = mutableListOf<String>(); var refuse = false
         override fun open(destination: String): dadb.AdbStream {
             val command = destination.substringAfter(':'); asked += command
@@ -940,7 +940,7 @@ class StartTest {
             return object : dadb.AdbStream {
                 override val source = object : okio.ForwardingSource(out) {
                     override fun read(sink: okio.Buffer, byteCount: Long): Long {
-                        while (got.size > 5) { got.skip(1); typed += got.readUtf8(got.readIntLe().toLong()).trim(); say(1, if (refuse) "0\n" else "1\n") }
+                        while (got.size > 5) { got.skip(1); typed += got.readUtf8(got.readIntLe().toLong()).trim(); if (fragile && typed.last() == "?") out.writeByte(3).writeIntLe(1).writeByte(1) else say(1, if (refuse) "0\n" else "1\n") }
                         return super.read(sink, byteCount)
                     }
                 }.buffer()
@@ -956,7 +956,11 @@ class StartTest {
         val stick = FakeStick(true); val line = FireLine(app, stick)
         line.keys().press(betterstreaming.core.FireKeys.Key.OK); line.keys().press(betterstreaming.core.FireKeys.Key.BACK)
         assertEquals(listOf("23", "4"), stick.typed); assertEquals("Der Helfer startet nur einmal", 2, stick.asked.size)
+        line.seek("org.videolan.vlc", 61.5); assertEquals("=org.videolan.vlc:61500", stick.typed.last()); assertNull(line.media())
         stick.refuse = true; line.keys().press(betterstreaming.core.FireKeys.Key.UP); assertTrue(stick.asked.last().contains("input keyevent 19"))
+        val weak = FakeStick(true, fragile = true); val again = FireLine(app, weak)
+        assertNull(again.media()); again.keys().press(betterstreaming.core.FireKeys.Key.OK); assertNull(again.media())
+        assertEquals("Tasten bleiben schnell, gefragt wird nur einmal", listOf("?", "23"), weak.typed); assertTrue(weak.asked.none { "keyevent" in it })
         val old = FakeStick(false); FireLine(app, old).keys().press(betterstreaming.core.FireKeys.Key.OK)
         assertTrue(old.typed.isEmpty()); assertTrue(old.asked.last().contains("input keyevent 23"))
     }
@@ -1005,5 +1009,23 @@ class StartTest {
             s.onActivity { it.setContent { StreamingTheme { FireRemote(listOf(stick), { _, _ -> }, fire = ui) {} } } }
             compose.onNodeWithText("12:34").assertExists(); compose.onNodeWithText("Alpha").assertExists()
         }
+    }
+
+    @Test fun `Zeitstrahl fuer Webvideos und Fernbedienung`() {
+        val cast = (app as StreamingApp).webCast; val video = betterstreaming.core.WebVideo("https://a.b/1.mp4", "https://a.b/", "Mein Video")
+        val ui = WebUi(video, "Stick", betterstreaming.core.MediaState(betterstreaming.core.MediaState.Status.PAUSED, 60.0, 600.0), 0, exact = true)
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { WebPlayer(ui, cast) } } }
+            compose.onNodeWithText("1:00 / 10:00, Stick").assertExists(); compose.onNodeWithContentDescription("Stelle im Video").assertDoesNotExist()
+            compose.onNodeWithText("Mein Video").performClick(); compose.waitForIdle(); compose.onNodeWithContentDescription("Stelle im Video").assertExists()
+        }
+        val sought = mutableListOf<Double>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { Timeline(60.0, 600.0) { t -> sought += t } } } }
+            compose.onNodeWithContentDescription("Stelle im Video").performTouchInput { down(centerLeft); moveTo(center); up() }; compose.waitForIdle()
+            compose.runOnIdle { assertEquals(300.0, sought.last(), 30.0) }
+        }
+        val service = org.robolectric.Robolectric.buildService(WebCastService::class.java, Intent(app, WebCastService::class.java)).create().startCommand(0, 1)
+        assertNotNull(shadowOf(service.get()).lastForegroundNotification); service.destroy()
     }
 }

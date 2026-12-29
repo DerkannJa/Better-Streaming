@@ -20,6 +20,7 @@ Ziele: Fire TV, Chromecast und LG.
 - Teilen: Links aus YouTube und den fünf Diensten.
 - Steuerung bei YouTube: Sperrbildschirm mit Lautstärke, Warteschlange (nur was über die App vorgemerkt wurde), Tempo, Untertitel, Einschlaftimer, Sponsorblöcke (SponsorBlock, gefragt wird nur mit dem Anfang der Prüfsumme).
 - Ist am Fire TV der Launcher Projectivy installiert, meldet die App neue Versionen und installiert sie auf Knopfdruck (GitHub-Releases von `spocky/miproja1`).
+- Zeitstrahl zum Ziehen: bei Webvideos am Chromecast und Fire TV, sonst überall dort, wo die App am Fire TV Länge und Springen anbietet (Helfer fragt Androids Mediensitzungen ab).
 - Fernbedienung für den Fire TV per ADB, Widget und zwei Schnellkacheln. Tasten drückt ein kleiner Helfer (`app/src/tv`), der auf dem Fire TV läuft, solange die Verbindung steht; startet er nicht, geht es langsamer über `input`.
 - Läuft am Fire TV Netflix, Crunchyroll, Disney+, Twitch oder MagentaTV, erscheinen eine Leiste und eine Steuerung auf dem Sperrbildschirm. Titel und Stelle nur, wenn die App sie an Android meldet. Spulen und Pfeile lassen sich gedrückt halten; bei Crunchyroll tippt der Helfer dann schnell, weil es nur 10-Sekunden-Sprünge kennt.
 - Weiterschauen bei Crunchyroll: Hast du in der Staffel schon spätere Folgen gesehen als die vorgeschlagene, geht es nach der weitesten weiter.

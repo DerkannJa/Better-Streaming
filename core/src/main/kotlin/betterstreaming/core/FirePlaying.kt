@@ -1,7 +1,28 @@
 package betterstreaming.core
 
+/** Ein Player am Fire TV, Zeiten in Sekunden. [duration] ist 0, wenn unbekannt. [seeks]: springt an eine beliebige Stelle. */
+data class FireMedia(val app: String, val state: Int, val position: Double, val duration: Double, val seeks: Boolean) {
+    val paused get() = state == 2
+    val active get() = state in 2..11 && state != 7
+
+    companion object {
+        /** Antwort des Helfers, „:“ und dann je Player „App,Zustand,Stelle,Länge,Fähigkeiten;“. Null, wenn er nichts sagen kann. */
+        fun read(answer: String?): List<FireMedia>? = answer?.takeIf { it.startsWith(":") }?.drop(1)?.split(';')?.mapNotNull { one ->
+            val p = one.split(','); if (p.size != 5) return@mapNotNull null
+            val n = p.drop(1).map { it.toLongOrNull() ?: return@mapNotNull null }
+            FireMedia(p[0], n[0].toInt(), n[1].coerceAtLeast(0) / 1000.0, n[2].coerceAtLeast(0) / 1000.0, n[3] and 256L != 0L && n[2] > 0)
+        }
+    }
+}
+
 /** Die Dienst-App, die am Fire TV gerade vorn ist. [position] in Sekunden, [title] und [position] nur, wenn die App sie verrät. */
-data class FirePlaying(val service: Service, val state: State, val title: String? = null, val position: Double? = null) {
+data class FirePlaying(val service: Service, val state: State, val title: String? = null, val position: Double? = null, val media: FireMedia? = null) {
+    /** Genauere Angaben vom Player selbst, wenn es sie gibt. */
+    fun with(all: List<FireMedia>?): FirePlaying {
+        val found = all?.firstOrNull { m -> service.packages.any { it in m.app } } ?: return this
+        return copy(media = found, position = found.position.takeIf { it > 0 && state != State.IDLE } ?: position)
+    }
+
     /** UNKNOWN: Die App sagt nichts über die Wiedergabe. IDLE: Es läuft nichts, etwa in der Übersicht. */
     enum class State { PLAYING, PAUSED, IDLE, UNKNOWN }
 

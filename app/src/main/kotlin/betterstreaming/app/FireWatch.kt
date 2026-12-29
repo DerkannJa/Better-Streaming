@@ -71,7 +71,7 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
             try {
                 remote.fireTv(tv) { shell ->
                     while (remote.holding) {
-                        FirePlaying.read(shell(FirePlaying.ASK))?.let { now -> live.value = FireUi(tv, now, SystemClock.elapsedRealtime()) }
+                        FirePlaying.read(shell(FirePlaying.ASK))?.let { now -> live.value = FireUi(tv, now.copy(media = live.value?.now?.media), SystemClock.elapsedRealtime()) }
                         Thread.sleep(300)
                     }
                 }
@@ -104,6 +104,15 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
 
     fun hold(key: Key, on: Boolean) { live.value?.let { remote.fireHold(it.tv, key, on) } }
 
+    fun seekTo(seconds: Double) {
+        val ui = live.value ?: return; val media = ui.now.media ?: return
+        scope.launch {
+            val done = runCatching { remote.onLine(ui.tv) { seek(media.app, seconds) } }.getOrDefault(false)
+            if (done) live.update { it?.copy(now = it.now.copy(position = seconds), at = SystemClock.elapsedRealtime()) } else remote.report("${ui.now.service.label} lässt sich so nicht spulen")
+            wakeSoon()
+        }
+    }
+
     fun toggle() {
         press(Key.PLAY_PAUSE)
         // Sofort zeigen; die nächste Abfrage stellt es richtig.
@@ -129,6 +138,7 @@ class FireService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = fire.toggle()
                 override fun onPause() = fire.toggle()
+                override fun onSeekTo(pos: Long) = fire.seekTo(pos / 1000.0)
                 override fun onRewind() = fire.press(Key.REWIND)
                 override fun onFastForward() = fire.press(Key.FORWARD)
                 override fun onCustomAction(action: String, extras: android.os.Bundle?) = act(action)
@@ -138,7 +148,7 @@ class FireService : Service() {
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_LOW))
         scope.launch {
-            fire.ui.map { it?.run { copy(at = 0, now = now.copy(position = null)) } }.distinctUntilChanged().collectLatest {
+            fire.ui.map { it?.run { copy(at = 0, now = now.copy(position = null, media = now.media?.copy(state = 0, position = 0.0))) } }.distinctUntilChanged().collectLatest {
                 val ui = fire.ui.value
                 if (ui == null || ui.now.state == State.IDLE) { delay(40.seconds); return@collectLatest stopSelf() }
                 show(ui)
@@ -164,11 +174,11 @@ class FireService : Service() {
     private fun show(ui: FireUi) {
         val paused = ui.now.state == State.PAUSED
         session.setPlaybackState(
-            PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD)
+            PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD or if (ui.now.media?.seeks == true) PlaybackState.ACTION_SEEK_TO else 0L)
                 .setState(if (paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING, ui.positionNow()?.let { (it * 1000).toLong() } ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (paused) 0f else 1f)
                 .addCustomAction("back", "Zurückspulen", R.drawable.ic_rewind).addCustomAction("ahead", "Vorspulen", R.drawable.ic_forward).addCustomAction("ok", "OK", R.drawable.ic_ok).build(),
         )
-        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, ui.title).putString(MediaMetadata.METADATA_KEY_ARTIST, ui.line).build())
+        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, ui.title).putString(MediaMetadata.METADATA_KEY_ARTIST, ui.line).putLong(MediaMetadata.METADATA_KEY_DURATION, ((ui.now.media?.duration ?: 0.0) * 1000).toLong()).build())
         getSystemService(NotificationManager::class.java).notify(NOTE, note(ui))
     }
 
@@ -248,8 +258,10 @@ internal fun holdable(onHold: (Boolean) -> Unit, onTap: () -> Unit): Holdable {
 
 /** Titel und laufende Stelle für die Fernbedienung. */
 @Composable
-internal fun FirePosition(ui: FireUi) {
+internal fun FirePosition(ui: FireUi, onSeek: (Double) -> Unit = {}) {
     val position by produceState(ui.positionNow(), ui) { while (true) { value = ui.positionNow(); delay(500) } }
     Text(ui.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-    position?.let { Text(clock(it), style = MaterialTheme.typography.headlineMedium) }
+    val length = ui.now.media?.takeIf { it.seeks }?.duration ?: 0.0
+    position?.let { Text(clock(it) + if (length > 0) " / ${clock(length)}" else "", style = MaterialTheme.typography.headlineMedium) }
+    if (length > 0) Timeline(position ?: 0.0, length, onSeek = onSeek)
 }

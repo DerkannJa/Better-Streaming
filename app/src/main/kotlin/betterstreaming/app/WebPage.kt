@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -252,20 +253,24 @@ internal fun WebPlayer(ui: WebUi, cast: WebCast) {
     val position by produceState(ui.positionNow(), ui) { while (true) { value = ui.positionNow(); delay(500) } }
     val length = ui.state.duration
     val paused = ui.state.status == MediaState.Status.PAUSED
+    var open by rememberSaveable { mutableStateOf(false) }
+    val seekable = ui.exact && length > 0
+    BackHandler(open && seekable) { open = false }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth()) {
             if (ui.state.status == MediaState.Status.LOADING) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            else if (length > 0) LinearProgressIndicator({ (position / length).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
+            else if (length > 0 && !open) LinearProgressIndicator({ (position / length).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(if (seekable) Modifier.weight(1f).clickable(onClickLabel = if (open) "Zeitstrahl einklappen" else "Zeitstrahl aufklappen") { open = !open } else Modifier.weight(1f)) {
                     Text(video.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                     Text(if (length > 0) "${clock(position)} / ${clock(length)}, ${ui.names}" else ui.names, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (ui.exact) IconButton({ cast.jump(-10.0) }) { Icon(Icons.Default.Replay10, "10 Sekunden zurück") }
                 IconButton(cast::toggle) { Icon(if (paused) Icons.Default.PlayArrow else Icons.Default.Pause, if (paused) "Weiter" else "Pause", Modifier.size(32.dp)) }
                 if (ui.exact) IconButton({ cast.jump(10.0) }) { Icon(Icons.Default.Forward10, "10 Sekunden vor") }
-                IconButton(cast::stop) { Icon(Icons.Default.Close, "Webvideo beenden") }
+                IconButton({ cast.stop() }) { Icon(Icons.Default.Close, "Webvideo beenden") }
             }
+            if (open && seekable) Timeline(position, length, Modifier.padding(bottom = 8.dp), cast::seekTo)
         }
     }
 }

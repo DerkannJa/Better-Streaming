@@ -1,5 +1,11 @@
 package betterstreaming.tv;
 
+import android.content.Context;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
@@ -8,15 +14,18 @@ import android.view.KeyEvent;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * Läuft auf dem Fire TV, solange die Verbindung steht, und drückt Tasten ohne Wartezeit. Der Befehl „input“ startet
  * dafür jedes Mal ein eigenes Programm. Je Zeile eine Tastennummer, davor „+“ für gedrückt halten, „*“ für schnell
- * hintereinander tippen und „-“ für loslassen. Antwort 1 oder 0; Ende der Eingabe beendet es.
+ * hintereinander tippen und „-“ für loslassen. „?“ nennt je Player App, Zustand, Stelle, Länge (ms) und was er kann,
+ * „=App:ms“ springt. Antwort 1 oder 0; Ende der Eingabe beendet es.
  */
 public final class Keys {
     private static final long LONGEST = 40_000; // falls das Loslassen nie ankommt
     private static Thread held;
+    private static MediaSessionManager sessions;
 
     public static void main(String[] args) throws Exception {
         Class<?> type;
@@ -30,6 +39,8 @@ public final class Keys {
             boolean ok = false;
             try {
                 line = line.trim();
+                if (line.equals("?")) { System.out.println(playing()); continue; }
+                if (line.startsWith("=")) { System.out.println(seek(line.substring(1)) ? "1" : "0"); continue; }
                 release();
                 char first = line.isEmpty() ? ' ' : line.charAt(0);
                 boolean plain = Character.isDigit(first);
@@ -39,11 +50,46 @@ public final class Keys {
                     ok = true;
                     if (first != '-') { held = new Thread(() -> hold(manager, inject, code, first == '*')); held.start(); }
                 }
-            } catch (Exception e) { System.err.println(e); }
+            } catch (Throwable e) { System.err.println(e); }
             System.out.println(ok ? "1" : "0");
         }
         release();
         System.exit(0);
+    }
+
+    private static List<MediaController> players() throws Exception {
+        if (sessions == null) {
+            if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+            Class<?> type = Class.forName("android.app.ActivityThread");
+            Context context = (Context) type.getMethod("getSystemContext").invoke(type.getMethod("systemMain").invoke(null));
+            sessions = (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+        }
+        return sessions.getActiveSessions(null);
+    }
+
+    private static String playing() throws Exception {
+        StringBuilder all = new StringBuilder(":");
+        for (MediaController c : players()) {
+            PlaybackState s = c.getPlaybackState();
+            if (s == null) continue;
+            long at = s.getPosition();
+            if (s.getState() == PlaybackState.STATE_PLAYING && s.getLastPositionUpdateTime() > 0) at += (long) ((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
+            MediaMetadata m = c.getMetadata();
+            long length = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+            all.append(c.getPackageName()).append(',').append(s.getState()).append(',').append(at).append(',').append(length).append(',').append(s.getActions()).append(';');
+        }
+        return all.toString();
+    }
+
+    private static boolean seek(String wish) throws Exception {
+        int split = wish.indexOf(':');
+        for (MediaController c : players()) {
+            PlaybackState s = c.getPlaybackState();
+            if (!c.getPackageName().equals(wish.substring(0, split)) || s == null || (s.getActions() & PlaybackState.ACTION_SEEK_TO) == 0) continue;
+            c.getTransportControls().seekTo(Long.parseLong(wish.substring(split + 1)));
+            return true;
+        }
+        return false;
     }
 
     private static void release() throws InterruptedException {

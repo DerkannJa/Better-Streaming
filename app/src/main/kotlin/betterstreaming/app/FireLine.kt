@@ -3,6 +3,7 @@ package betterstreaming.app
 import android.content.Context
 import android.util.Log
 import betterstreaming.core.FireKeys
+import betterstreaming.core.FireMedia
 import dadb.AdbShellPacket
 import dadb.AdbShellStream
 import dadb.Dadb
@@ -34,11 +35,25 @@ internal class FireLine(private val app: Context, private val adb: Dadb) : AutoC
         } catch (e: Exception) { drop(e) }
     }
 
-    private fun press(code: String): Boolean {
+    private fun press(code: String) = ask(code) == "1"
+
+    /** Null, wenn der Helfer nicht läuft. */
+    private fun ask(command: String): String? {
         prepare()
-        val stream = helper ?: return false
-        return try { stream.write("$code\n"); line(stream) == "1" } catch (e: Exception) { drop(e); false }
+        val stream = helper ?: return null
+        return try { stream.write("$command\n"); line(stream) } catch (e: Exception) { drop(e); null }
     }
+
+    /** Stirbt der Helfer an einer Frage nach den Playern, startet er für die Tasten neu, und gefragt wird nicht mehr. */
+    private fun question(command: String): String? {
+        if (mute) return null
+        prepare()
+        if (helper == null) return null
+        return ask(command) ?: null.also { mute = true; tried = false; rest = "" }
+    }
+
+    fun media() = FireMedia.read(question("?"))
+    fun seek(app: String, seconds: Double) = question("=$app:${(seconds * 1000).toLong().coerceAtLeast(0)}") == "1"
 
     private fun line(stream: AdbShellStream): String {
         while ('\n' !in rest) when (val p = stream.read()) {
@@ -50,5 +65,6 @@ internal class FireLine(private val app: Context, private val adb: Dadb) : AutoC
     }
 
     private fun drop(e: Exception) { Log.w("BetterStreaming", "Schnelle Tasten", e); runCatching { helper?.close() }; helper = null }
+    private companion object { @Volatile var mute = false }
     override fun close() { runCatching { helper?.close() }; runCatching { adb.close() } }
 }

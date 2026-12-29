@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -34,9 +37,11 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
     private val agent by lazy { WebSettings.getDefaultUserAgent(app) }
     private val relay by lazy { Relay(::headers) }
     /** Steuerung je Gerät. */
-    private class Target(val seeks: Boolean = false, val command: (String, Double) -> Unit)
+    private class Target(val seeks: Boolean = false, val fire: Boolean = false, val command: (String, Double) -> Unit)
     private val targets = ConcurrentHashMap<String, Target>()
     @Volatile private var run = 0
+    /** Bis dahin gilt, was gerade getippt wurde, und nicht der noch alte Stand vom Fernseher. */
+    @Volatile private var quiet = 0L
 
     /** Jede Adresse bekommt nur die Cookies, die auch der Browser dorthin schicken würde. */
     private fun headers(url: String, page: String) = buildMap {
@@ -51,7 +56,8 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
     fun play(video: WebVideo) {
         val tvs = remote.ui.value.selected
         if (tvs.isEmpty()) return remote.report("Kein Fernseher ausgewählt")
-        stop()
+        // Der Fire TV beendet das alte Video selbst, bevor er das neue startet. Ein eigenes „stop“ käme zu spät und träfe das neue.
+        stop(tvs.map { it.key }.toSet())
         val mine = ++run
         live.value = WebUi(video, tvs.joinToString(" + ") { it.title }, exact = tvs.any { it.kind == Tv.Kind.CAST })
         runCatching { app.startForegroundService(Intent(app, WebCastService::class.java)) }.onFailure { Log.w(TAG, "Dienst", it) }
@@ -60,7 +66,7 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
                 val problem = try { start(tv, video, mine); null } catch (e: Exception) { Log.w(TAG, "Webvideo auf ${tv.title}", e); e }
                 if (mine != run) return@thread
                 if (problem != null) remote.report(if (problem is IllegalStateException) problem.message.orEmpty() else "${tv.title} spielt das Video nicht (${problem.message ?: problem.javaClass.simpleName})")
-                // Bei Fire TV und LG läuft es ohne Rückmeldung weiter, bis du es beendest.
+                // Bei LG läuft es ohne Rückmeldung weiter, bis du es beendest.
                 if (problem != null || tv.kind == Tv.Kind.CAST) synchronized(this) { if (mine == run) { targets.remove(tv.key); if (targets.isEmpty()) finish() } }
             }
         }
@@ -82,13 +88,41 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
             }
             tv.type == "Fire TV" -> {
                 val player = remote.fireTv(tv) { TvApps(it).video(url, video.type) } ?: error("${tv.title}: Dort fehlt ein Videoplayer. Bitte einmal VLC aus dem Amazon-Appstore installieren.")
-                started(tv, mine, Target { name, _ -> remote.fireTv(tv) { shell -> if (name == "stop") TvApps(shell).close(player) else FireKeys(shell = shell).press(FireKeys.Key.PLAY_PAUSE) } })
+                started(tv, mine, Target(seeks = true, fire = true) { name, value ->
+                    when (name) {
+                        "stop" -> remote.fireTv(tv) { TvApps(it).close(player) }
+                        "seek" -> if (!remote.onLine(tv) { seek(player, value) }) {
+                            check(player == "org.videolan.vlc") { "Dieser Player kann nicht springen" }
+                            remote.fireTv(tv) { TvApps(it).video(url, video.type, value) }
+                        }
+                        else -> remote.onLine(tv) { keys().press(FireKeys.Key.PLAY_PAUSE) }
+                    }
+                })
+                follow(tv, player, mine)
             }
             tv.type == "LG-Fernseher" -> {
                 remote.lg(tv) { video(url, video.type, video.title) }
                 started(tv, mine, Target { name, _ -> remote.lg(tv) { media(name) } })
             }
             else -> error("${tv.title}: Webvideos gehen auf Chromecast, Fire TV und LG")
+        }
+    }
+
+    /** Liest Stelle und Länge vom Player, bis er zugeht. */
+    private fun follow(tv: Tv, player: String, mine: Int) {
+        var seen = false; var gone = 0
+        while (mine == run) {
+            Thread.sleep(1_500)
+            val all = try { remote.onLine(tv) { media() } } catch (e: Exception) { Log.i(TAG, "Stand ${tv.title}: $e"); continue } ?: return
+            val now = all.firstOrNull { it.app == player && it.active }
+            if (mine != run) return
+            if (now != null) {
+                seen = true; gone = 0
+                if (tv.key != remote.ui.value.selected.firstOrNull { it.kind == Tv.Kind.CAST || it.type == "Fire TV" }?.key || SystemClock.elapsedRealtime() < quiet) continue
+                live.update { it.copy(state = MediaState(if (now.paused) Status.PAUSED else Status.PLAYING, now.position, now.duration), at = SystemClock.elapsedRealtime(), exact = now.duration > 0) }
+            } else if (seen && SystemClock.elapsedRealtime() >= quiet && ++gone >= 4) {
+                return synchronized(this) { if (mine == run) { targets.remove(tv.key); if (targets.isEmpty()) finish() } }
+            }
         }
     }
 
@@ -105,14 +139,25 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
     fun toggle() {
         val paused = live.value.state.status == Status.PAUSED
         send(if (paused) "play" else "pause")
-        if (!live.value.exact) live.update { it.copy(state = it.state.copy(status = if (paused) Status.PLAYING else Status.PAUSED)) }
+        show { it.copy(status = if (paused) Status.PLAYING else Status.PAUSED) }
     }
-    fun jump(by: Double) = send("seek", live.value.positionNow() + by)
-    fun seekTo(seconds: Double) = send("seek", seconds)
+    fun jump(by: Double) = seekTo(live.value.positionNow() + by)
+    fun seekTo(seconds: Double) {
+        val to = seconds.coerceIn(0.0, live.value.state.duration.takeIf { it > 0 } ?: Double.MAX_VALUE)
+        send("seek", to)
+        show { it.copy(position = to) }
+    }
 
+    private fun show(change: (MediaState) -> MediaState) {
+        quiet = SystemClock.elapsedRealtime() + 2_500
+        live.update { it.copy(state = change(it.state.copy(position = it.positionNow())), at = SystemClock.elapsedRealtime()) }
+    }
+
+    /** [reused]: Dort startet gleich das nächste Video. */
     @Synchronized
-    fun stop() {
+    fun stop(reused: Set<String> = emptySet()) {
         if (live.value.video == null) return
+        targets.filterKeys { it in reused }.filterValues { it.fire }.keys.forEach(targets::remove)
         send("stop")
         run++
         targets.clear()
@@ -131,6 +176,8 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
 class WebCastService : Service() {
     private val cast get() = (application as StreamingApp).webCast
     private val scope = MainScope()
+    private lateinit var session: MediaSession
+    private var shown: Triple<String?, String, Long>? = null
     private var locks: Pair<PowerManager.WakeLock, WifiManager.WifiLock>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -139,6 +186,18 @@ class WebCastService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        session = MediaSession(this, "Better Streaming Web").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = cast.toggle()
+                override fun onPause() = cast.toggle()
+                override fun onStop() = cast.stop()
+                override fun onSeekTo(pos: Long) = cast.seekTo(pos / 1000.0)
+                override fun onRewind() = cast.jump(-10.0)
+                override fun onFastForward() = cast.jump(10.0)
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) = act(action)
+            })
+            isActive = true
+        }
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_LOW))
         @Suppress("DEPRECATION")
         locks = Pair(
@@ -146,17 +205,35 @@ class WebCastService : Service() {
             applicationContext.getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "BetterStreaming:Webvideo").apply { acquire() },
         )
         scope.launch {
+            cast.ui.collect { ui -> if (ui.video == null) stopSelf() else show(ui) }
+        }
+        scope.launch {
             cast.ui.map { it.video to it.state.status }.distinctUntilChanged().collect { (video, _) ->
-                if (video == null) stopSelf() else getSystemService(NotificationManager::class.java).notify(NOTE, note(cast.ui.value))
+                if (video != null) getSystemService(NotificationManager::class.java).notify(NOTE, note(cast.ui.value))
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTE, note(cast.ui.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        when (intent?.action) { "toggle" -> cast.toggle(); "stop" -> cast.stop() }
+        intent?.action?.let(::act)
         if (cast.ui.value.video == null) stopSelf()
         return START_NOT_STICKY
+    }
+
+    private fun act(action: String) = when (action) { "toggle" -> cast.toggle(); "stop" -> cast.stop(); "back" -> cast.jump(-10.0); "ahead" -> cast.jump(10.0); else -> Unit }
+
+    private fun show(ui: WebUi) {
+        val paused = ui.state.status == Status.PAUSED
+        val seek = if (ui.exact) PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD else 0L
+        session.setPlaybackState(
+            PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or seek)
+                .setState(if (paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING, if (ui.exact) (ui.positionNow() * 1000).toLong() else PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (paused) 0f else 1f)
+                .apply { if (ui.exact) { addCustomAction("back", "10 Sekunden zurück", R.drawable.ic_back10); addCustomAction("ahead", "10 Sekunden vor", R.drawable.ic_ahead10) } }.build(),
+        )
+        val length = (ui.state.duration * 1000).toLong(); val about = Triple(ui.video?.title, ui.names, length)
+        if (about != shown) session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, ui.video?.title).putString(MediaMetadata.METADATA_KEY_ARTIST, ui.names).putLong(MediaMetadata.METADATA_KEY_DURATION, length).build())
+        shown = about
     }
 
     private fun note(ui: WebUi): Notification {
@@ -166,12 +243,14 @@ class WebCastService : Service() {
         ).build()
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_tv).setContentTitle(ui.video?.title ?: "Webvideo").setContentText(ui.names)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(true)
-            .addAction(button(if (paused) R.drawable.ic_play else R.drawable.ic_pause, if (paused) "Weiter" else "Pause", "toggle")).addAction(button(R.drawable.ic_tv, "Beenden", "stop")).build()
+            .addAction(button(if (paused) R.drawable.ic_play else R.drawable.ic_pause, if (paused) "Weiter" else "Pause", "toggle")).addAction(button(R.drawable.ic_tv, "Beenden", "stop"))
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1)).build()
     }
 
     override fun onDestroy() {
         running = false
         scope.cancel()
+        session.release()
         locks?.let { (cpu, wifi) -> if (cpu.isHeld) cpu.release(); if (wifi.isHeld) wifi.release() }
         super.onDestroy()
         if (!BuildConfig.DEBUG && !Updates.visible) Updates.afterLeaving(this)

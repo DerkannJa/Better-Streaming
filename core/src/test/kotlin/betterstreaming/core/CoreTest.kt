@@ -209,6 +209,17 @@ class CoreTest {
         assertFailsWith<LoungeException> { TitleSearch().parseLookup("""{"data":null}""") }
     }
 
+    @Test fun `Player am Fire TV`() {
+        val all = FireMedia.read(":org.videolan.vlc,3,61500,3600000,823;com.crunchyroll.crunchyroid,2,5000,-1,256;kaputt;")!!
+        assertEquals(listOf(FireMedia("org.videolan.vlc", 3, 61.5, 3600.0, true), FireMedia("com.crunchyroll.crunchyroid", 2, 5.0, 0.0, false)), all); assertTrue(all[0].active); assertTrue(all[1].paused)
+        assertNull(FireMedia.read("0")); assertNull(FireMedia.read(null)); assertEquals(emptyList<FireMedia>(), FireMedia.read(":"))
+        val now = FirePlaying(Service.CRUNCHYROLL, FirePlaying.State.PLAYING, "A", 4.0); assertEquals(5.0, now.with(all).position!!, 0.0); assertEquals(now, now.with(null)); assertEquals(FirePlaying(Service.NETFLIX, FirePlaying.State.PLAYING), FirePlaying(Service.NETFLIX, FirePlaying.State.PLAYING).with(all))
+        // Das alte Video wird beendet, bevor das neue startet, und zwar in dieser Reihenfolge.
+        val sent = mutableListOf<String>(); val apps = TvApps { sent += it; if ("pm list" in it) "package:org.videolan.vlc" else "" }
+        assertEquals("org.videolan.vlc", apps.video("http://10.0.0.2:4000/a/b.mp4", "video/mp4")); val stop = sent.indexOfFirst { "force-stop org.videolan.vlc" in it }; assertTrue(stop >= 0 && stop < sent.indexOfFirst { "am start" in it }); assertFalse("position" in sent.last())
+        apps.video("http://10.0.0.2:4000/a/b.mp4", "video/mp4", 90.0); assertTrue(sent.last().endsWith("--ez from_start false --el position 90000"))
+    }
+
     @Test fun `Was am Fire TV laeuft`() {
         fun top(app: String) = "1000.50 3000.10\n  mResumedActivity: ActivityRecord{1f2 u0 $app/.MainActivity t9}\nMEDIA SESSION SERVICE (dumpsys media_session)\n"
         fun session(app: String, state: String, meta: String = "null, null, null") = "    Tag $app/Tag (userId=0)\n      ownerPid=1, ownerUid=2, userId=0\n      package=$app\n      active=true\n      state=PlaybackState {state=$state, position=60000, buffered position=0, speed=1.0, updated=990500, actions=1, error=null}\n      metadata: size=3, description=$meta\n"
