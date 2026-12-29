@@ -145,8 +145,7 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
         Row {
             Column(Modifier.weight(1f)) {
                 Text(title.name, style = MaterialTheme.typography.titleMedium)
-                Text(facts(title), style = MaterialTheme.typography.bodySmall)
-                ImdbBadge(title, onImdb)
+                Facts(title, onImdb)
                 if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
             }
             IconToggleButton(remembered, { onRemember() }) {

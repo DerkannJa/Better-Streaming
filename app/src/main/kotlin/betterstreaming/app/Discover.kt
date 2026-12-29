@@ -13,10 +13,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import betterstreaming.core.*
 import coil3.compose.AsyncImage
@@ -38,14 +39,18 @@ internal fun facts(title: Title): String = listOfNotNull(
     title.details.age?.let { "ab $it" },
 ).joinToString(", ")
 
-/** Gelber IMDb-Wert, führt zur Seite des Titels. */
+/** Eckdaten in einer Zeile; der IMDb-Wert am Ende ist gelb und führt zur Seite des Titels. */
 @Composable
-internal fun ImdbBadge(title: Title, onImdb: (String) -> Unit) {
-    val url = title.imdb ?: return
-    val score = title.details.rating?.let { "IMDb " + "%.1f".format(Locale.GERMANY, it) } ?: "IMDb"
-    Surface({ onImdb(url) }, Modifier.semantics { contentDescription = "$score, ${title.name} bei IMDb öffnen" }, shape = MaterialTheme.shapes.small, color = Color(0xFFF5C518), contentColor = Color.Black) {
-        Text(score, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+internal fun Facts(title: Title, onImdb: (String) -> Unit) {
+    val url = title.imdb
+    val score = title.details.rating?.let { "IMDb\u00a0" + "%.1f".format(Locale.GERMANY, it) } ?: "IMDb"
+    val text = buildAnnotatedString {
+        append(facts(title))
+        if (url != null) { append(", "); withStyle(SpanStyle(color = Color(0xFFF5C518))) { append(score) } }
     }
+    // Die ganze Zeile reagiert, damit man das kleine Wort nicht genau treffen muss.
+    val tap = if (url == null) Modifier else Modifier.clickable(null, null, onClickLabel = "Bei IMDb öffnen", role = Role.Button) { onImdb(url) }
+    Text(text, tap, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
