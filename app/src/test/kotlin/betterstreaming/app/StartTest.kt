@@ -691,7 +691,7 @@ class StartTest {
         val t = title("i").copy(details = betterstreaming.core.Details(rating = 8.9, imdb = "tt22248376")); val opened = mutableListOf<String>()
         ActivityScenario.launch(ComponentActivity::class.java).use { s ->
             s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, {}, onImdb = { opened += it }) { _, _ -> } } } }
-            compose.onNodeWithText("Film, 2024, IMDb\u00a08,9").performClick(); compose.runOnIdle { assertEquals(listOf("https://www.imdb.com/title/tt22248376/"), opened) }
+            compose.onNodeWithText("Film, 2024\nIMDb\u00a08,9").performClick(); compose.runOnIdle { assertEquals(listOf("https://www.imdb.com/title/tt22248376/"), opened) }
         }
         // Nur lesen: spielt nichts ab, fragt nicht nach einem Gerät, und Zurück verlässt die Seite in einem Schritt.
         val shared = androidx.compose.runtime.mutableStateOf<SharedPage?>(null); var picks = 0; var returns = 0

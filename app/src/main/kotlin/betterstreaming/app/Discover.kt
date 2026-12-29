@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -39,16 +40,16 @@ internal fun facts(title: Title): String = listOfNotNull(
     title.details.age?.let { "ab $it" },
 ).joinToString(", ")
 
-/** Eckdaten in einer Zeile; der IMDb-Wert am Ende ist gelb und führt zur Seite des Titels. */
+/** Eckdaten, darunter in eigener Zeile der IMDb-Wert: gelb, fett und führt zur Seite des Titels. */
 @Composable
 internal fun Facts(title: Title, onImdb: (String) -> Unit) {
     val url = title.imdb
     val score = title.details.rating?.let { "IMDb\u00a0" + "%.1f".format(Locale.GERMANY, it) } ?: "IMDb"
     val text = buildAnnotatedString {
         append(facts(title))
-        if (url != null) { append(", "); withStyle(SpanStyle(color = Color(0xFFF5C518))) { append(score) } }
+        if (url != null) { append("\n"); withStyle(SpanStyle(color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)) { append(score) } }
     }
-    // Die ganze Zeile reagiert, damit man das kleine Wort nicht genau treffen muss.
+    // Der ganze Text reagiert, damit man das kleine Wort nicht genau treffen muss.
     val tap = if (url == null) Modifier else Modifier.clickable(null, null, onClickLabel = "Bei IMDb öffnen", role = Role.Button) { onImdb(url) }
     Text(text, tap, style = MaterialTheme.typography.bodySmall)
 }
