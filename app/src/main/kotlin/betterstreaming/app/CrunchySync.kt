@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.View
 import android.webkit.*
 import androidx.core.content.edit
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.work.*
@@ -39,9 +40,10 @@ private class UnclearException(message: String) : Exception(message)
 /** Vorgemerkte Änderung: [anime] steht danach auf Folge [episode]. */
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
 
-/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. [signIn]: neu anmelden könnte helfen. */
+/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. [signIn]: neu anmelden könnte helfen.
+ * [extra]: [plan] stammt aus einem weiteren Account. [step]: geprüfte und alle Staffeln. */
 data class CrunchyUi(
-    val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null, val signIn: Boolean = false,
+    val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null, val signIn: Boolean = false, val extra: Boolean = false, val step: Pair<Int, Int>? = null,
     val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(),
 )
 
@@ -49,7 +51,11 @@ data class CrunchyUi(
  * Trägt auf Crunchyroll gesehene Folgen bei MyAnimeList ein, egal auf welchem Gerät sie liefen. Zählt nur hoch,
  * fasst abgeschlossene Einträge nicht an und fragt, wenn eine Staffel nicht eindeutig ist.
  */
-class CrunchySync(private val app: Context, private val anime: AnimeList, private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) }) {
+class CrunchySync(
+    private val app: Context, private val anime: AnimeList,
+    private val fetchExtra: (known: Set<String>) -> CrunchyHistory = { CrunchyPage.read(app, it, true, extra = true) },
+    private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) },
+) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
     private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled")))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
@@ -66,6 +72,27 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         CrunchyPage.signOut()
     }
 
+    /** Übernimmt einmalig den ganzen Verlauf eines weiteren Accounts, mit Vorschau. Der verknüpfte Account bleibt angemeldet. */
+    fun takeOver(account: CrunchyHistory) = background {
+        try {
+            if (account.profile == prefs.getString("profile", "")) throw UnclearException("Das ist der Account, der schon verknüpft ist.")
+            val starts = starts()
+            val history = fetchExtra(starts.keys)
+            if (history.profile != account.profile) throw UnclearException("Das Profil hat sich geändert, bitte noch einmal versuchen.")
+            remember(history.starts)
+            val news = CrunchyMatch.merge(CrunchyMatch.read(history.rows, starts + history.starts)).filter(::isNew)
+            work(news, false, extra = true)
+            if (live.value.plan.isEmpty()) throw UnclearException(if (news.isEmpty()) "Von dort gibt es nichts Neues einzutragen." else "Von dort ließ sich nichts Neues sicher zuordnen.")
+        } finally { CrunchyPage.forgetExtra() }
+    }
+
+    /** Verwirft die Vorschau des weiteren Accounts. */
+    fun discard() = live.update { it.copy(plan = emptyList(), extra = false) }
+
+    private fun starts() = prefs.all.filterKeys { it.startsWith("first:") }.entries.associate { it.key.removePrefix("first:") to it.value as Int }
+    private fun remember(starts: Map<String, Int>) = prefs.edit { starts.forEach { (season, first) -> putInt("first:$season", first) } }
+    private fun isNew(seen: Seen) = seen.episode > maxOf(prefs.getInt("done:${seen.season}", 0), prefs.getInt("done:${seen.key}", 0)) && !ignored(seen)
+
     /** Beim Öffnen der Seite, falls der letzte Abgleich etwas her ist. */
     fun refresh() { if (live.value.connected && !live.value.busy && live.value.plan.isEmpty() && System.currentTimeMillis() - live.value.last > 10 * 60_000) start() }
     fun start() { thread(isDaemon = true) { sync() } }
@@ -76,13 +103,13 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         if (!live.value.connected || !anime.ui.value.connected) return true
         return guarded {
             val agreed = prefs.getBoolean("agreed", false)
-            val starts = prefs.all.filterKeys { it.startsWith("first:") }.entries.associate { it.key.removePrefix("first:") to it.value as Int }
+            val starts = starts()
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
             val rules = prefs.all.keys.filter { it.startsWith("rule:") && '|' !in it }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
-            val history = fetch(starts.keys, !agreed || unnamed)
+            val history = fetch(starts.keys, !agreed || unnamed || !prefs.getBoolean("full", false))
             if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
-            prefs.edit { history.starts.forEach { (season, first) -> putInt("first:$season", first) } }
+            remember(history.starts)
             val all = starts + history.starts
             val recent = CrunchyMatch.read(history.rows, all)
             repair(recent)
@@ -90,17 +117,18 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
             prefs.edit { putBoolean("named", true) }
             // Offenes noch einmal versuchen, auch wenn es im kurzen Verlauf nicht mehr steht.
             val waiting = live.value.open.map { it.copy(first = all[it.season]) }
-            val news = CrunchyMatch.merge(recent + waiting).filter { it.episode > maxOf(prefs.getInt("done:${it.season}", 0), prefs.getInt("done:${it.key}", 0)) && !ignored(it) }
+            val news = CrunchyMatch.merge(recent + waiting).filter(::isNew)
             work(news, agreed)
             val now = System.currentTimeMillis()
-            prefs.edit { putLong("last", now) }
+            prefs.edit { putLong("last", now); putBoolean("full", true) }
             live.update { it.copy(last = now) }
         }
     }
 
-    private fun work(news: List<Seen>, agreed: Boolean) {
+    private fun work(news: List<Seen>, agreed: Boolean, extra: Boolean = false) {
         val plan = mutableListOf<CrunchyChange>(); val open = mutableListOf<Seen>()
-        for (seen in news) {
+        for ((i, seen) in news.withIndex()) {
+            if (news.size > 3) live.update { it.copy(step = i + 1 to news.size) }
             val parts = locate(seen) ?: run { open += seen; null } ?: continue
             val missing = parts.filter { (entry, episode) -> entry.status != "completed" && entry.watched < episode }
             if (missing.isEmpty()) done(seen)
@@ -110,10 +138,10 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
                 if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
             }
         }
-        if (agreed) write(plan) else live.update { it.copy(plan = plan) }
-        if (!agreed && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
+        if (agreed) write(plan) else live.update { it.copy(plan = plan, extra = extra) }
+        if (!agreed && !extra && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
         val before = live.value.open.map { it.key }.toSet()
-        keepOpen(open)
+        keepOpen(if (extra) CrunchyMatch.merge(live.value.open + open) else open)
         val fresh = open.filter { it.key !in before }
         if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
     }
@@ -176,7 +204,7 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
     fun agree() = background {
         write(live.value.plan)
         prefs.edit { putBoolean("agreed", true) }
-        live.update { it.copy(plan = emptyList()) }
+        live.update { it.copy(plan = emptyList(), extra = false) }
     }
 
     /** Diese Staffel künftig nicht abgleichen. */
@@ -223,7 +251,7 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
             live.update { it.copy(problem = text, signIn = e !is UnclearException) }
             if (e is CrunchyLoginException && !prefs.getBoolean("told", false)) { prefs.edit { putBoolean("told", true) }; tell("Crunchyroll-Abgleich steht", "Bitte einmal neu anmelden.") }
             e is CrunchyLoginException
-        } finally { live.update { it.copy(busy = false) } }
+        } finally { live.update { it.copy(busy = false, step = null) } }
     }
 
     private fun tell(title: String, text: String) = Updates.tell(app, title, text, Intent(Watchlist.OPEN), id = title.hashCode(), channel = "Crunchyroll-Abgleich")
@@ -254,7 +282,7 @@ class CrunchyWorker(context: Context, params: WorkerParameters) : Worker(context
     override fun doWork(): Result {
         val sync = (applicationContext as StreamingApp).crunchy
         // Solange die Vorschau wartet, gibt es nichts zu tun.
-        if (sync.ui.value.plan.isNotEmpty()) return Result.success()
+        if (sync.ui.value.plan.isNotEmpty() && !sync.ui.value.extra) return Result.success()
         return if (sync.sync() || runAttemptCount >= 2) Result.success() else Result.retry()
     }
 }
@@ -284,7 +312,7 @@ internal object CrunchyPage {
     }
 
     /** Lädt die Seite unsichtbar. Blockiert, nicht auf dem Hauptthread aufrufen. */
-    fun read(context: Context, known: Set<String>, all: Boolean): CrunchyHistory {
+    fun read(context: Context, known: Set<String>, all: Boolean, extra: Boolean = false): CrunchyHistory {
         check(available) { "Bitte „Android System WebView“ aktualisieren" }
         val answer = CompletableFuture<CrunchyHistory>()
         val main = Handler(Looper.getMainLooper())
@@ -292,7 +320,7 @@ internal object CrunchyPage {
         var anonymous = false
         main.post {
             try {
-                web = WebView(context).apply {
+                web = create(context, extra).apply {
                     measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
                     layout(0, 0, 1080, 1920)
                     prepare(this, known, all) { r -> r.onSuccess { if (it != null) answer.complete(it) else anonymous = true }.onFailure(answer::completeExceptionally) }
@@ -301,9 +329,28 @@ internal object CrunchyPage {
                 }
             } catch (e: Exception) { answer.completeExceptionally(e) }
         }
-        try { return answer.get(if (all) 120 else 60, TimeUnit.SECONDS) } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) {
+        try { return answer.get(if (all) 280 else 60, TimeUnit.SECONDS) } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) {
             throw if (anonymous) CrunchyLoginException() else e
         } finally { main.post { web?.destroy() } }
+    }
+
+    private const val EXTRA = "weiterer-account"
+    val separate get() = available && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    /** [extra]: mit eigenen Cookies, damit die Anmeldung des verknüpften Accounts unberührt bleibt. Hauptthread. */
+    fun create(context: Context, extra: Boolean) = WebView(context).apply {
+        if (extra) { check(separate) { "Bitte „Android System WebView“ aktualisieren" }; WebViewCompat.setProfile(this, EXTRA) }
+        val cookies = if (extra) WebViewCompat.getProfile(this).cookieManager else CookieManager.getInstance()
+        cookies.setAcceptThirdPartyCookies(this, true)
+    }
+
+    /** Löscht die Anmeldung des weiteren Accounts. */
+    fun forgetExtra() {
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                if (separate) ProfileStore.getInstance().getProfile(EXTRA)?.run { cookieManager.removeAllCookies(null); cookieManager.flush(); webStorage.deleteAllData() }
+            }.onFailure { Log.w("BetterStreaming", "Weiterer Account", it) }
+        }
     }
 
     fun signOut() = CookieManager.getInstance().run {
@@ -311,7 +358,7 @@ internal object CrunchyPage {
         flush()
     }
 
-    internal fun script(known: Set<String>, all: Boolean) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("PAGES", if (all) "10" else "1")
+    internal fun script(known: Set<String>, all: Boolean) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("PAGES", if (all) "60" else "1")
 
     /** Hört mit, wenn sich die Seite selbst einen Schlüssel holt, und fragt damit den eigenen Verlauf ab. */
     private const val SCRIPT = """

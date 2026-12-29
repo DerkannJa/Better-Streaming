@@ -28,15 +28,17 @@ import betterstreaming.core.Seen
 internal fun CrunchySection(sync: CrunchySync) {
     val ui by sync.ui.collectAsStateWithLifecycle()
     var login by remember { mutableStateOf(false) }
+    var extra by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<Seen?>(null) }
     LaunchedEffect(ui.connected) { sync.refresh() }
-    CrunchyStatus(ui, sync, { login = true }) { assigning = it }
-    if (login) CrunchyLogin({ login = false; sync.connect(it) }) { login = false }
+    CrunchyStatus(ui, sync, { login = true }, { extra = true }) { assigning = it }
+    if (extra) CrunchyLogin(true, { extra = false; sync.takeOver(it) }) { extra = false; CrunchyPage.forgetExtra() }
+    if (login) CrunchyLogin(false, { login = false; sync.connect(it) }) { login = false }
     assigning?.let { CrunchyAssign(it, sync) { assigning = null } }
 }
 
 @Composable
-internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (!ui.connected) {
         FilledTonalButton(onLogin, Modifier.fillMaxWidth().height(56.dp)) { Text("Crunchyroll automatisch abgleichen") }
         return@Column
@@ -44,7 +46,7 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             when {
-                ui.busy -> "Crunchyroll wird abgeglichen"
+                ui.busy -> "Crunchyroll wird abgeglichen" + ui.step?.let { (now, all) -> ": $now von $all" }.orEmpty()
                 ui.last > 0 -> "Crunchyroll abgeglichen: " + DateUtils.getRelativeTimeSpanString(ui.last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
                 else -> "Crunchyroll noch nicht abgeglichen"
             },
@@ -52,7 +54,8 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
         )
         TextButton(sync::start, enabled = !ui.busy) { Text("Abgleichen") }
     }
-    if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val step = ui.step
+    if (ui.busy && step != null) LinearProgressIndicator({ step.first.toFloat() / step.second }, Modifier.fillMaxWidth()) else if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     ui.problem?.let {
         Text(it, color = MaterialTheme.colorScheme.error)
         if (ui.signIn) TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }
@@ -60,7 +63,7 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
     if (ui.plan.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Text("Das würde eingetragen", style = MaterialTheme.typography.titleSmall)
-            Text("Nur dieses eine Mal zur Kontrolle, danach läuft es von selbst.", style = MaterialTheme.typography.bodySmall)
+            Text(if (ui.extra) "Aus deinem weiteren Account. Dessen Anmeldung ist schon wieder gelöscht." else "Nur dieses eine Mal zur Kontrolle, danach läuft es von selbst.", style = MaterialTheme.typography.bodySmall)
             ui.plan.forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -70,7 +73,8 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
                     IconButton({ sync.ignore(c.seen) }, enabled = !ui.busy) { Icon(Icons.Default.Close, "${c.anime.name} nicht abgleichen") }
                 }
             }
-            Button(sync::agree, Modifier.fillMaxWidth().padding(top = 8.dp).height(56.dp), enabled = !ui.busy) { Text("Eintragen und automatisch weiterführen") }
+            Button(sync::agree, Modifier.fillMaxWidth().padding(top = 8.dp).height(56.dp), enabled = !ui.busy) { Text(if (ui.extra) "Alle ${ui.plan.size} eintragen" else "Eintragen und automatisch weiterführen") }
+            if (ui.extra) TextButton(sync::discard, Modifier.fillMaxWidth(), enabled = !ui.busy) { Text("Verwerfen") }
         }
     }
     if (ui.open.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
@@ -96,6 +100,7 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
             }
         }
     }
+    if (ui.last > 0 && ui.plan.isEmpty()) TextButton(onExtra, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text("Weiteren Account einmalig übernehmen") }
     TextButton(sync::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Crunchyroll trennen") }
 }
 
@@ -128,20 +133,19 @@ private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
 }
 
 @Composable
-private fun CrunchyLogin(onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     val context = LocalContext.current
     var address by remember { mutableStateOf(CrunchyPage.URL) }
     var history by remember { mutableStateOf<CrunchyHistory?>(null) }
-    var problem by remember { mutableStateOf(if (CrunchyPage.available) null else "Bitte „Android System WebView“ im Play Store aktualisieren.") }
+    var problem by remember { mutableStateOf(if (if (extra) CrunchyPage.separate else CrunchyPage.available) null else "Bitte „Android System WebView“ im Play Store aktualisieren.") }
     val web = remember {
-        WebView(context).apply {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            if (CrunchyPage.available) CrunchyPage.prepare(this, emptySet(), false) { r -> r.onSuccess { if (it != null) { history = it; problem = null } }.onFailure { problem = it.message } }
+        if (problem != null) null else CrunchyPage.create(context, extra).apply {
+            CrunchyPage.prepare(this, emptySet(), false) { r -> r.onSuccess { if (it != null) { history = it; problem = null } }.onFailure { problem = it.message } }
             webViewClient = object : CrunchyClient() { override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { address = url } }
             loadUrl(CrunchyPage.URL)
         }
     }
-    DisposableEffect(Unit) { onDispose { CookieManager.getInstance().flush(); web.destroy() } }
+    DisposableEffect(Unit) { onDispose { if (!extra) CookieManager.getInstance().flush(); web?.destroy() } }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -149,12 +153,12 @@ private fun CrunchyLogin(onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) 
                 IconButton(onClose) { Icon(Icons.Default.Close, "Anmeldung abbrechen") }
             }
             problem?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
-            AndroidView({ web }, Modifier.weight(1f).fillMaxWidth().clipToBounds())
+            if (web != null) AndroidView({ web }, Modifier.weight(1f).fillMaxWidth().clipToBounds())
             val now = history
-            if (now == null) Text("Anmelden und dein Profil wählen.", Modifier.padding(16.dp))
+            if (now == null) Text(if (extra) "Mit dem anderen Account anmelden und das Profil wählen. Dein verknüpfter Account bleibt, wie er ist." else "Anmelden und dein Profil wählen.", Modifier.padding(16.dp))
             else Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Zuletzt gesehen: ${now.latest ?: "nichts"}. Falsches Profil? Dann oben auf der Seite wechseln.")
-                Button({ onDone(now) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Dieses Profil abgleichen") }
+                Button({ onDone(now) }, Modifier.fillMaxWidth().height(56.dp)) { Text(if (extra) "Dieses Profil einmalig übernehmen" else "Dieses Profil abgleichen") }
             }
         }
     }

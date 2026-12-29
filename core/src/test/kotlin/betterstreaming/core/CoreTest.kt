@@ -606,4 +606,13 @@ class CoreTest {
         val merged = CrunchyMatch.merge(listOf(seen("A", "Season 1 Part 2", 102, null), seen("B", "Season 1 Part 2 (German Dub)", 101, 52), seen("C", "Season 1 Part 1", 50, 1)))
         assertEquals(listOf("A" to 102, "C" to 50), merged.map { it.season to it.episode }); assertEquals(52, merged.first().first)
     }
+
+    @Test fun `MyAnimeList bremst, Abfragen warten und Eintraege gehen nur einmal raus`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>()); var busy = 2
+        val server = web { x -> seen += x.requestMethod; if (busy-- > 0) x.say(429, "") else x.say(200, """{"data":[]}""") }
+        val url = "http://127.0.0.1:${server.address.port}"; val mal = MyAnimeList("ID", url, url, listOf(1, 1)); val login = MalLogin("A", "R", 0)
+        assertTrue(mal.watching(login).isEmpty()); assertEquals(listOf("GET", "GET", "GET"), seen)
+        busy = 1; org.junit.jupiter.api.Assertions.assertThrows(LoungeException::class.java) { mal.watched(login, Anime(1, "A", null, 0, 5, ""), 2) }; assertEquals(4, seen.size)
+        server.stop(0)
+    }
 }
