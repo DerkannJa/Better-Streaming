@@ -398,6 +398,40 @@ class StartTest {
         server.close()
     }
 
+    @Test fun `Rueckkehr von MyAnimeList wird auf jedem Weg genau einmal erkannt`() {
+        fun request(url: String) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = true
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+        val back = "betterstreaming://mal?code=C"
+        val ways = listOf<(MalClient, android.webkit.WebView) -> Unit>(
+            { c, w -> assertTrue(c.shouldOverrideUrlLoading(w, request(back))) }, { c, w -> c.onPageStarted(w, back, null) }, { c, w -> c.onReceivedError(w, request(back), null) },
+        )
+        for (first in ways) {
+            val seen = mutableListOf<String>(); val refused = mutableListOf<Int>()
+            val client = MalClient(onRefused = refused::add) { seen += it }; val web = android.webkit.WebView(app)
+            assertFalse(client.shouldOverrideUrlLoading(web, request("https://myanimelist.net/login.php")))
+            client.onReceivedHttpError(web, request("https://myanimelist.net/submission/authorization"), android.webkit.WebResourceResponse("text/html", "utf-8", 400, "Bad Request", emptyMap(), null))
+            assertEquals(listOf(400), refused); assertTrue(seen.isEmpty())
+            first(client, web); ways.forEach { it(client, web) }
+            assertEquals(listOf(back), seen)
+        }
+    }
+
+    @Test fun `MyAnimeList meldet sich in der App an`() {
+        app.getSharedPreferences("mal", Context.MODE_PRIVATE).edit().putString("client", "0123456789abcdef").commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
+            compose.onNodeWithText("Anmelden").performClick()
+            compose.onNodeWithText("myanimelist.net").assertExists(); compose.onNodeWithContentDescription("Anmeldung abbrechen").performClick()
+            compose.onNodeWithText("myanimelist.net").assertDoesNotExist()
+        }
+    }
+
     @Test fun `Zurueck bleibt nicht an Weiterleitungen haengen`() {
         val guard = BackGuard()
         assertFalse(guard.stuck("a", 10_000)); assertTrue(guard.stuck("a", 11_000))

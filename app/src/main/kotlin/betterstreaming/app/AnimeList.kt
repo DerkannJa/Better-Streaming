@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.update
 
 data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null)
 
-/** Verbindung zu MyAnimeList. Anmeldung nur im Browser; die Schlüssel liegen in der App und nicht in der Sicherung. */
+/** Verbindung zu MyAnimeList. Anmeldung nur auf deren Seite; die Schlüssel liegen in der App und nicht in der Sicherung. */
 class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it) }) {
     private val prefs = app.getSharedPreferences("mal", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -89,6 +89,7 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
     val ui by anime.ui.collectAsStateWithLifecycle()
     var setup by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var login by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(ui.connected) { anime.refresh() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -101,7 +102,8 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
         ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
         if (ui.connected) TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Verbindung trennen") }
     }
-    if (setup) MalSetup(anime) { setup = false }
+    if (setup) MalSetup(anime, { login = it }) { setup = false }
+    login?.let { url -> MalLoginPage(url, { login = null; anime.finish(it) }) { login = null } }
     if (adding) AddAnime(anime) { adding = false }
 }
 
@@ -118,7 +120,7 @@ internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(ve
 }
 
 @Composable
-private fun MalSetup(anime: AnimeList, onClose: () -> Unit) {
+private fun MalSetup(anime: AnimeList, onLogin: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     var client by remember { mutableStateOf(anime.client) }
     fun open(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
@@ -132,7 +134,7 @@ private fun MalSetup(anime: AnimeList, onClose: () -> Unit) {
                 OutlinedTextField(client, { client = it.trim().take(64) }, label = { Text("Client ID") }, singleLine = true)
             }
         },
-        confirmButton = { TextButton({ open(anime.begin(client)); onClose() }, enabled = client.length >= 16) { Text("Anmelden") } },
+        confirmButton = { TextButton({ onLogin(anime.begin(client)); onClose() }, enabled = client.length >= 16) { Text("Anmelden") } },
         dismissButton = { TextButton(onClose) { Text("Abbrechen") } },
     )
 }

@@ -14,11 +14,10 @@ data class MalLogin(val access: String, val refresh: String, val until: Long)
 /** [total]: 0, solange die Folgenzahl offen ist. */
 data class Anime(val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String)
 
-/** Offizielle Schnittstelle von MyAnimeList, angemeldet über den Browser (OAuth mit PKCE, ohne Passwort in der App). */
+/** Offizielle Schnittstelle von MyAnimeList, angemeldet auf deren Seite (OAuth mit PKCE, ohne Passwort in der App). */
 class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2") {
     /**
-     * Seite zum Anmelden. [verifier] braucht danach [login]. Bewusst nur die nötigsten Angaben, wie andere Apps sie schicken:
-     * Mit mehr antwortete MyAnimeList nach „Allow“ mit 400. Fremde Antworten scheitern am [verifier].
+     * Seite zum Anmelden. [verifier] braucht danach [login]. Nur die nötigsten Angaben, wie andere Apps sie schicken. Fremde Antworten scheitern am [verifier].
      */
     fun page(verifier: String) = "$site/v1/oauth2/authorize?" + LoungeClient.form(
         mapOf("client_id" to client, "code_challenge" to verifier, "response_type" to "code"),
