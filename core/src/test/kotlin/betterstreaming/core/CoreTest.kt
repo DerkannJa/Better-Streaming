@@ -659,4 +659,16 @@ class CoreTest {
         assertEquals("2026-03-01T10:00:00Z", CrunchyMatch.last(a, played)); assertNull(CrunchyMatch.last(a.copy(name = "Andere"), played))
         assertTrue(a.paused("2026-03-01T10:00:00Z", day)); assertFalse(a.paused(null, day)); assertFalse(a.paused("2026-10-30", day)); assertTrue(a.paused("2026-10-29", day)); assertFalse(a.copy(touched = "").paused(null, day))
     }
+
+    @Test fun `Beginn und Ende je Teil`() {
+        fun a(id: Int, total: Int) = Anime(id, "A$id", null, 0, total, "")
+        val days = (1..23).associateWith { "2026-01-%02d".format(it) }; val seen = Seen("G", "A", "A", 1, 23, "2026-01-23T10:00:00Z", 1, days)
+        assertEquals(listOf("2026-01-01" to "2026-01-11", "2026-01-12" to "2026-01-23"), CrunchyMatch.dates(seen, listOf(a(1, 11) to 11, a(2, 12) to 12)))
+        // Mitten in der Staffel, ohne erste Folge im Verlauf, und später neu begonnen.
+        assertEquals(listOf("2026-01-01" to null), CrunchyMatch.dates(seen.copy(episode = 5), listOf(a(1, 11) to 5)))
+        assertEquals(listOf(null to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days - 1), listOf(a(1, 23) to 23)))
+        assertEquals(listOf(null to "2026-01-23"), CrunchyMatch.dates(seen.copy(days = days + (1 to "2026-06-01")), listOf(a(1, 23) to 23)))
+        assertEquals(seen, CrunchyMatch.read(org.json.JSONArray(listOf(CrunchyMatch.write(seen))), mapOf("G" to 1)).single())
+        assertEquals("2026-01-02", CrunchyMatch.merge(listOf(seen.copy(days = mapOf(1 to "2026-05-01")), seen.copy(season = "H", days = mapOf(1 to "2026-01-02")))).single().days[1])
+    }
 }

@@ -13,10 +13,10 @@ import org.json.JSONObject
 /** Anmeldung bei MyAnimeList. [until]: Ablauf in Millisekunden. */
 data class MalLogin(val access: String, val refresh: String, val until: Long)
 
-/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. [airing]: läuft gerade. [touched]: letzte Änderung des Eintrags. */
+/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. [airing]: läuft gerade. [touched]: letzte Änderung des Eintrags. [score]: eigene Bewertung, 0 für keine. [begun], [ended]: eigene Daten, nur bei [MyAnimeList.find] gefüllt. */
 data class Anime(
     val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String,
-    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "", val airing: Boolean = false, val touched: String = "",
+    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "", val airing: Boolean = false, val touched: String = "", val score: Int = 0, val begun: String = "", val ended: String = "",
 ) {
     /** Länger nichts gesehen. [last]: zuletzt gesehen, falls bekannt; sonst zählt die letzte Änderung. Ohne Datum gilt nichts als pausiert. */
     fun paused(last: String?, today: LocalDate = LocalDate.now()): Boolean =
@@ -59,12 +59,33 @@ class MyAnimeList(private val client: String, private val site: String = "https:
         return (0 until list.length()).map { list.getJSONObject(it) }.map { anime(it.getJSONObject("node"), it.optJSONObject("list_status")) }
     }
 
+    /** Alles Abgeschlossene, zuletzt Geändertes zuerst. */
+    fun completed(login: MalLogin): List<Anime> {
+        val all = mutableListOf<Anime>()
+        do {
+            val list = call("GET", "$api/users/@me/animelist?status=completed&sort=list_updated_at&limit=500&offset=${all.size}&nsfw=true&fields=list_status,$FIELDS", login).getJSONArray("data")
+            (0 until list.length()).map { list.getJSONObject(it) }.mapTo(all) { anime(it.getJSONObject("node"), it.optJSONObject("list_status")) }
+        } while (list.length() == 500)
+        return all
+    }
+
+    /** [score]: 1 bis 10, 0 löscht die Bewertung. */
+    fun rate(login: MalLogin, anime: Anime, score: Int): Anime {
+        require(score in 0..10)
+        call("PUT", "$api/anime/${anime.id}/my_list_status", login, mapOf("score" to "$score"))
+        return anime.copy(score = score)
+    }
+
+    /** Trägt nur Beginn und Ende nach, z. B. „2026-03-01“. */
+    fun dates(login: MalLogin, anime: Anime, begun: String?, ended: String?) { call("PUT", "$api/anime/${anime.id}/my_list_status", login, dates(begun, ended)) }
+    private fun dates(begun: String?, ended: String?) = listOfNotNull(begun?.let { "start_date" to it }, ended?.let { "finish_date" to it }).toMap()
+
     fun search(login: MalLogin, text: String): List<Anime> {
         val list = call("GET", "$api/anime?limit=10&nsfw=true&fields=my_list_status,$FIELDS&q=" + URLEncoder.encode(text.take(64), "UTF-8"), login).getJSONArray("data")
         return (0 until list.length()).map { list.getJSONObject(it).getJSONObject("node") }.map { anime(it, it.optJSONObject("my_list_status")) }
     }
 
-    fun find(login: MalLogin, id: Int): Anime = call("GET", "$api/anime/$id?fields=my_list_status,$FIELDS", login).let { anime(it, it.optJSONObject("my_list_status")) }
+    fun find(login: MalLogin, id: Int): Anime = call("GET", "$api/anime/$id?fields=my_list_status%7Bstart_date,finish_date%7D,$FIELDS", login).let { anime(it, it.optJSONObject("my_list_status")) }
 
     /** Direkte Fortsetzungen, z. B. der zweite Teil einer geteilten Staffel. */
     fun sequels(login: MalLogin, id: Int) = related(login, id, "sequel")
@@ -76,10 +97,10 @@ class MyAnimeList(private val client: String, private val site: String = "https:
     }
 
     /** Trägt die gesehenen Folgen ein; mit der letzten wird der Anime abgeschlossen. */
-    fun watched(login: MalLogin, anime: Anime, episodes: Int): Anime {
+    fun watched(login: MalLogin, anime: Anime, episodes: Int, begun: String? = null, ended: String? = null): Anime {
         val count = if (anime.total > 0) episodes.coerceIn(0, anime.total) else maxOf(episodes, 0)
         val status = if (anime.total > 0 && count == anime.total) "completed" else "watching"
-        call("PUT", "$api/anime/${anime.id}/my_list_status", login, mapOf("num_watched_episodes" to "$count", "status" to status))
+        call("PUT", "$api/anime/${anime.id}/my_list_status", login, mapOf("num_watched_episodes" to "$count", "status" to status) + dates(begun, ended.takeIf { status == "completed" }))
         return anime.copy(watched = count, status = status)
     }
 
@@ -93,6 +114,7 @@ class MyAnimeList(private val client: String, private val site: String = "https:
             more.optJSONArray("synonyms")?.let { list -> (0 until list.length()).forEach { add(list.getString(it)) } }
         },
         node.optString("start_date"), node.optString("media_type"), node.optString("status") == "currently_airing", status?.optString("updated_at").orEmpty(),
+        status?.optInt("score") ?: 0, status?.optString("start_date").orEmpty(), status?.optString("finish_date").orEmpty(),
     )
 
     /** Bei langen Listen bremst MyAnimeList manchmal; Abfragen warten dann kurz und versuchen es noch einmal. */

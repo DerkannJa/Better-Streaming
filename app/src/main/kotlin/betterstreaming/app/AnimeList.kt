@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null, val byHand: Map<Int, String> = emptyMap())
+data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null, val byHand: Map<Int, String> = emptyMap(), val finished: List<Anime> = emptyList())
 
 /** Verbindung zu MyAnimeList. Anmeldung nur auf deren Seite; die Schlüssel liegen in der App und nicht in der Sicherung. */
 class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it, gap = 350) }) {
@@ -52,15 +52,23 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
         prefs.edit().remove("verifier").apply()
         save(make(client).login(answer, verifier) ?: throw LoungeException("abgelehnt"))
         live.update { it.copy(connected = true, list = make(client).watching(login())) }
+        load()
     }
 
-    fun refresh() { if (live.value.connected) work("MyAnimeList nicht erreichbar") { val now = make(client).watching(login()); live.update { it.copy(list = now) } } }
+    fun refresh() { if (live.value.connected) work("MyAnimeList nicht erreichbar") { val now = make(client).watching(login()); live.update { it.copy(list = now) }; load() } }
+    private fun load() { val all = make(client).completed(login()); live.update { it.copy(finished = all) } }
+
+    fun rate(anime: Anime, score: Int) = work("${anime.name} nicht bewertet") {
+        make(client).rate(login(), anime, score)
+        fun List<Anime>.with() = map { if (it.id == anime.id) it.copy(score = score) else it }
+        live.update { it.copy(list = it.list.with(), finished = it.finished.with()) }
+    }
 
     fun watched(anime: Anime, episodes: Int) = work("${anime.name} nicht eingetragen") {
-        val now = make(client).watched(login(), anime, episodes)
+        val now = make(client).watched(login(), anime, episodes, ended = LocalDate.now().toString().takeIf { anime.status != "completed" })
         prefs.edit().putString("hand:${now.id}", LocalDate.now().toString()).apply()
         live.update { it.copy(byHand = byHand()) }
-        live.update { old -> old.copy(list = if (now.status == "completed") old.list.filter { it.id != now.id } else listOf(now) + old.list.filter { it.id != now.id }) }
+        live.update { old -> old.copy(list = if (now.status == "completed") old.list.filter { it.id != now.id } else listOf(now) + old.list.filter { it.id != now.id }, finished = if (now.status == "completed") listOf(now) + old.finished.filter { it.id != now.id } else old.finished) }
     }
 
     /** Tag des letzten Eintrags von Hand in dieser App. */
@@ -99,6 +107,7 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
     var setup by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var login by remember { mutableStateOf<String?>(null) }
+    var rating by remember { mutableStateOf<Anime?>(null) }
     val crunchy = (LocalContext.current.applicationContext as StreamingApp).crunchy
     val sync by crunchy.ui.collectAsStateWithLifecycle()
     LaunchedEffect(ui.connected) { anime.refresh() }
@@ -123,14 +132,55 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
                 Text("Seit über 60 Tagen nichts gesehen. Schaust du weiter, stehen sie wieder oben.", style = MaterialTheme.typography.bodySmall)
                 paused.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
             }
+            val (rated, unrated) = ui.finished.partition { it.score > 0 }
+            if (unrated.isNotEmpty()) Fold("bewerten", "Noch nicht bewertet (${unrated.size})", inner = true) { Scores(unrated) { rating = it } }
+            if (rated.isNotEmpty()) Fold("bewertet", "Bewertet (${rated.size})", inner = true) { Scores(rated) { rating = it } }
             CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
         }
     }
-    Stay(setup || adding || login != null)
+    Stay(setup || adding || login != null || rating != null)
+    rating?.let { a -> RateDialog(a, { anime.rate(a, it); rating = null }) { rating = null } }
     if (setup) MalSetup(anime, { login = it }) { setup = false }
     login?.let { url -> MalLoginPage(url, { login = null; anime.finish(it) }) { login = null } }
     if (adding) AddAnime(anime) { adding = false }
 }
+
+/** Abgeschlossenes zum Bewerten; lange Listen kommen in Schritten, damit das Aufklappen flüssig bleibt. */
+@Composable
+private fun Scores(all: List<Anime>, onRate: (Anime) -> Unit) {
+    var shown by remember { mutableIntStateOf(20) }
+    all.take(shown).forEach { a ->
+        key(a.id) {
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Bewerten") { onRate(a) }, verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(a.poster, null, Modifier.size(48.dp, 68.dp))
+                Text(a.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (a.score > 0) "${a.score} von 10" else "Bewerten", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    if (all.size > shown) TextButton({ shown += 20 }, contentPadding = PaddingValues(0.dp)) { Text("Weitere anzeigen (${all.size - shown})") }
+}
+
+/** Ein Tipp auf die Zahl genügt. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RateDialog(anime: Anime, onRate: (Int) -> Unit, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(anime.name) },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("1 ist furchtbar, 10 ein Meisterwerk.")
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 5) {
+                (1..10).forEach { n ->
+                    val size = Modifier.weight(1f).height(48.dp)
+                    if (n == anime.score) Button({ onRate(n) }, size, contentPadding = PaddingValues(0.dp)) { Text("$n") } else FilledTonalButton({ onRate(n) }, size, contentPadding = PaddingValues(0.dp)) { Text("$n") }
+                }
+            }
+        }
+    },
+    confirmButton = { TextButton(onClose) { Text("Abbrechen") } },
+    dismissButton = { if (anime.score > 0) TextButton({ onRate(0) }) { Text("Bewertung löschen") } },
+)
 
 @Composable
 internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {

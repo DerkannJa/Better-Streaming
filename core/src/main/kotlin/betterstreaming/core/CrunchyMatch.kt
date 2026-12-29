@@ -7,9 +7,9 @@ import org.json.JSONObject
 
 /**
  * Höchste gesehene Folge einer Staffel bei Crunchyroll. [first]: Nummer ihrer ersten Folge, denn manche Staffeln
- * zählen die vorige weiter; null, wenn unbekannt. [played]: Zeitpunkt, z. B. „2026-12-28T20:15:00Z“.
+ * zählen die vorige weiter; null, wenn unbekannt. [played]: Zeitpunkt, z. B. „2026-12-28T20:15:00Z“. [days]: Tag je gesehener Folge.
  */
-data class Seen(val season: String, val series: String, val title: String, val number: Int, val episode: Int, val played: String, val first: Int?) {
+data class Seen(val season: String, val series: String, val title: String, val number: Int, val episode: Int, val played: String, val first: Int?, val days: Map<Int, String> = emptyMap()) {
     /** Gleich für alle Sprachfassungen einer Staffel; Crunchyroll führt jede als eigene. */
     val key get() = "${CrunchyMatch.plain(series)}|${CrunchyMatch.plain(title)}|$number"
     val label get() = if (CrunchyMatch.plain(title).let { it.isEmpty() || CrunchyMatch.plain(series) in it }) title.ifBlank { series } else "$series: $title"
@@ -121,12 +121,28 @@ object CrunchyMatch {
     fun read(rows: JSONArray, starts: Map<String, Int>): List<Seen> = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { r ->
         val season = r.optString("season"); val episode = r.optInt("episode")
         if (!r.optBoolean("watched") || !ID.matches(season) || episode < 1 || r.optString("series").isBlank()) null
-        else Seen(season, r.getString("series"), r.optString("title"), r.optInt("number", 1), episode, r.optString("played"), starts[season])
-    }.groupBy { it.season }.map { (_, all) -> all.maxBy { it.episode } }
+        else Seen(season, r.getString("series"), r.optString("title"), r.optInt("number", 1), episode, r.optString("played"), starts[season],
+            r.optJSONObject("days")?.let { d -> d.keys().asSequence().filter { it.toIntOrNull() != null }.associate { it.toInt() to d.getString(it) } } ?: r.optString("played").take(10).takeIf(DAY::matches)?.let { mapOf(episode to it) }.orEmpty())
+    }.groupBy { it.season }.map { (_, all) -> all.maxBy { it.episode }.copy(days = days(all)) }
+
+    /** Je Folge zählt der früheste Tag. */
+    private fun days(all: List<Seen>): Map<Int, String> = all.flatMap { it.days.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.min() }
+    private val DAY = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+    /** Beginn und Ende je Teil, soweit erste und letzte Folge im Verlauf stehen. [parts] wie von [place]. */
+    fun dates(seen: Seen, parts: List<Pair<Anime, Int>>): List<Pair<String?, String?>> {
+        var before = seen.episode - parts.sumOf { it.second }
+        return parts.map { (anime, reached) ->
+            val begun = seen.days[before + 1]; val ended = if (anime.total in 1..reached) seen.days[before + anime.total] else null
+            before += reached
+            // Später noch einmal von vorn angefangen: Crunchyroll kennt den ersten Beginn dann nicht mehr.
+            begun?.takeIf { ended == null || it <= ended } to ended
+        }
+    }
 
     /** Fasst die Sprachfassungen einer Staffel zusammen; es zählt die weiteste Folge. */
     fun merge(all: List<Seen>): List<Seen> = all.groupBy { it.key }.values.map { same ->
-        same.maxBy { it.episode }.let { top -> top.copy(first = top.first ?: same.mapNotNull { it.first }.minOrNull()) }
+        same.maxBy { it.episode }.let { top -> top.copy(first = top.first ?: same.mapNotNull { it.first }.minOrNull(), days = days(same)) }
     }
 
     /** Letzter Tag je Serie, auch bei nur angefangenen Folgen. */
@@ -143,5 +159,5 @@ object CrunchyMatch {
     val ID = Regex("[A-Za-z0-9]{1,40}")
 
     fun write(seen: Seen): JSONObject = JSONObject().put("season", seen.season).put("series", seen.series).put("title", seen.title).put("number", seen.number)
-        .put("episode", seen.episode).put("played", seen.played).put("watched", true)
+        .put("episode", seen.episode).put("played", seen.played).put("watched", true).put("days", JSONObject(seen.days.mapKeys { "${it.key}" }))
 }

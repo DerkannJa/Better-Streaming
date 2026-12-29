@@ -456,17 +456,17 @@ class StartTest {
     }
 
     /** Nachgebautes MyAnimeList mit veränderlichem Stand. */
-    private class FakeMal(val refuse: (String) -> Boolean = { false }, val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
+    private class FakeMal(var more: String = "", val refuse: (String) -> Boolean = { false }, val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
         val watched = java.util.concurrent.ConcurrentHashMap(mapOf(1 to 4, 2 to 0, 3 to 0))
         private val names = mapOf(1 to "Alpha", 2 to "Beta Final", 3 to "Alpha Part 2")
-        private fun node(id: Int) = """{"id":$id,"title":"${names[id]}","num_episodes":12,"media_type":"tv","start_date":"2020-01-01"${if (watched[id]!! > 0) ""","my_list_status":{"status":"watching","num_episodes_watched":${watched[id]}}""" else ""}}"""
+        private fun node(id: Int) = """{"id":$id,"title":"${names[id]}","num_episodes":12,"media_type":"tv","start_date":"2020-01-01"${if (watched[id]!! > 0) ""","my_list_status":{"status":"${if (watched[id] == 12) "completed" else "watching"}","num_episodes_watched":${watched[id]}$more}""" else ""}}"""
         val server = java.net.ServerSocket(0).also { server -> kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) server.accept().use { c ->
             val input = c.getInputStream().bufferedReader(); val first = input.readLine(); var size = 0
             while (true) { val h = input.readLine(); if (h.isEmpty()) break; if (h.startsWith("content-length:", true)) size = h.substringAfter(':').trim().toInt() }
             val body = String(CharArray(size) { input.read().toChar() }); val id = Regex("/anime/([0-9]+)").find(first)?.groupValues?.get(1)?.toInt()
             val answer = when {
                 "token" in first -> """{"access_token":"A","refresh_token":"R","expires_in":9999}"""
-                first.startsWith("PUT") -> { sent += "$id $body"; watched[id!!] = Regex("episodes=([0-9]+)").find(body)!!.groupValues[1].toInt(); "{}" }
+                first.startsWith("PUT") -> { sent += "$id $body"; Regex("episodes=([0-9]+)").find(body)?.let { watched[id!!] = it.groupValues[1].toInt() }; "{}" }
                 "related_anime" in first -> if (id == 1) """{"id":1,"related_anime":[{"node":{"id":2},"relation_type":"side_story"},{"node":{"id":3},"relation_type":"sequel"}]}""" else "{}"
                 id != null -> node(id)
                 "q=" in first -> """{"data":[{"node":${node(1)}},{"node":${node(2)}},{"node":${node(3)}}]}"""
@@ -495,12 +495,12 @@ class StartTest {
         sync.agree(); until({ sync.ui.value }) { sync.ui.value.plan.isEmpty() && !sync.ui.value.busy }
         assertTrue(mal.sent.toString(), mal.sent.isEmpty())
         rows = listOf(row("GA", "Alpha", "Alpha", 1, 9)); assertTrue(sync.sync())
-        assertEquals(listOf("1 num_watched_episodes=9&status=watching"), mal.sent.toList()); assertEquals(listOf(true, false), asked)
+        assertEquals(listOf("1 num_watched_episodes=9&status=watching"), mal.sent.toList()); assertEquals(listOf(true, true), asked) // Nach der Zustimmung einmal ganz, für Beginn und Ende.
         // Die offene Staffel bleibt, auch über einen Neustart; einmal zugeordnet zählt sie weiter.
         assertEquals(listOf("GB"), CrunchySync(app, list) { _, _ -> history() }.ui.value.open.map { it.season })
         sync.assign(sync.ui.value.open.single(), betterstreaming.core.Anime(2, "Beta Final", null, 0, 12, ""), 1); until({ sync.ui.value }) { sync.ui.value.open.isEmpty() && !sync.ui.value.busy }
         rows = listOf(row("GB", "Beta", "Season 4", 4, 14)); sync.sync()
-        assertEquals(listOf("2 num_watched_episodes=1&status=watching", "2 num_watched_episodes=12&status=completed"), mal.sent.drop(1))
+        assertEquals(listOf("2 num_watched_episodes=1&status=watching&start_date=2026-12-01", "2 num_watched_episodes=12&status=completed&finish_date=2026-12-01"), mal.sent.drop(1))
         sync.sync(); assertEquals(3, mal.sent.size)
         // Fremdes Profil wird nicht übernommen.
         profile = "Q"; rows = listOf(row("GA", "Alpha", "Alpha", 1, 11)); assertTrue(sync.sync()); assertTrue(sync.ui.value.signIn); assertEquals(3, mal.sent.size); assertTrue("anderes Profil" in sync.ui.value.problem!!)
@@ -594,7 +594,7 @@ class StartTest {
         assertTrue(sync.ui.value.open.isEmpty()); assertEquals(1, mal.sent.size)
         sync.restore(sync.ui.value.ruled.single()); until({ sync.ui.value }) { sync.ui.value.open.map { it.episode } == listOf(11) && !sync.ui.value.busy }
         sync.assign(sync.ui.value.open.single(), betterstreaming.core.MyAnimeList("x", mal.url, mal.url).find(betterstreaming.core.MalLogin("A", "R", 0), 2), 11); until({ sync.ui.value }) { sync.ui.value.open.isEmpty() && !sync.ui.value.busy }
-        rows = listOf(row("Z1", "Zeta", "Rest", 12)); sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed", mal.sent.last())
+        rows = listOf(row("Z1", "Zeta", "Rest", 12)); sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed&finish_date=2026-12-01", mal.sent.last())
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 
@@ -668,7 +668,7 @@ class StartTest {
 
     @Test fun `Eine abgelehnte Serie haelt den Abgleich nicht auf`() {
         var refuse = { l: String -> "q=Kaputt" in l }
-        val mal = FakeMal({ refuse(it) }); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url, listOf(1)) }
+        val mal = FakeMal(refuse = { refuse(it) }); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url, listOf(1)) }
         list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
         fun row(season: String, series: String, episode: Int) = org.json.JSONObject().put("season", season).put("series", series).put("title", series).put("number", 1).put("episode", episode).put("played", "2026-12-01").put("watched", true)
         app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).commit()
@@ -683,7 +683,7 @@ class StartTest {
         sync.takeOver(CrunchyHistory("Q", org.json.JSONArray(), emptyMap())); until({ sync.ui.value }) { "später noch einmal" in sync.ui.value.problem.orEmpty() && !sync.ui.value.busy }; assertEquals(1, later)
         // Danach geht es weiter, auch beim Schreiben Abgelehntes wird nachgeholt.
         rows = listOf(row("B", "Beta Final", 12)); refuse = { it.startsWith("PUT") }; sync.sync(); assertTrue(sync.ui.value.open.any { it.season == "B" })
-        refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem)
+        refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed&finish_date=2026-12-01", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem)
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 
@@ -722,5 +722,48 @@ class StartTest {
         // Von Hand eingetragen zählt ebenfalls als gesehen.
         list.watched(betterstreaming.core.Anime(1, "Alpha", null, 4, 12, "watching"), 5); until({ list.ui.value }) { list.ui.value.byHand[1] == java.time.LocalDate.now().toString() }
         sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Beginn und Ende kommen aus dem Verlauf, auch nachtraeglich`() {
+        val mal = FakeMal(more = ""","updated_at":"2026-12-29T09:00:00+00:00","finish_date":"2026-12-29"""")
+        val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        fun row(series: String, episode: Int, day: String) = org.json.JSONObject().put("season", "G" + series.take(4)).put("series", series).put("title", series).put("number", 1).put("episode", episode).put("played", day + "T20:00:00Z").put("watched", true)
+        // Alpha steht schon ganz drin, mit dem Tag des Eintragens als Ende. Beta ist neu.
+        mal.watched[1] = 12
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("newest", "2026-12-20T10:00:00Z").putInt("done:GAlph", 12).commit()
+        val rows = listOf(row("Alpha", 12, "2026-04-20"), row("Alpha", 1, "2026-03-01"), row("Beta Final", 2, "2026-05-02"), row("Beta Final", 1, "2026-05-01"))
+        val sync = CrunchySync(app, list) { _, _ -> CrunchyHistory("P", org.json.JSONArray(rows), mapOf("GAlph" to 1, "GBeta" to 1)) }
+        sync.sync(); assertNull(sync.ui.value.problem)
+        assertEquals(setOf("1 start_date=2026-03-01&finish_date=2026-04-20", "2 num_watched_episodes=2&status=watching&start_date=2026-05-01"), mal.sent.toSet())
+        // Einmal genügt.
+        sync.sync(); assertEquals(2, mal.sent.size)
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Eigene Daten bei MyAnimeList bleiben stehen`() {
+        val mal = FakeMal(more = ""","updated_at":"2024-01-05T09:00:00+00:00","start_date":"2023-12-01","finish_date":"2024-01-04"""")
+        val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        mal.watched[1] = 12
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).commit()
+        fun row(episode: Int, day: String) = org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", episode).put("played", day).put("watched", true)
+        val sync = CrunchySync(app, list) { _, _ -> CrunchyHistory("P", org.json.JSONArray(listOf(row(12, "2026-04-20"), row(1, "2026-03-01"))), emptyMap()) }
+        sync.sync(); mal.more = ""","updated_at":"2024-01-05T09:00:00+00:00""""; app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().remove("dates").remove("dated:alpha|alpha|1").commit(); sync.sync()
+        assertTrue(mal.sent.toString(), mal.sent.isEmpty()); sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Bewerten mit einem Tipp`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        val a = betterstreaming.core.Anime(1, "Alpha", null, 11, 12, "watching"); var given = 0
+        list.watched(a, 12); until({ list.ui.value }) { list.ui.value.finished.size == 1 }
+        assertTrue(mal.sent.last(), mal.sent.last().endsWith("status=completed&finish_date=" + java.time.LocalDate.now()))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { RateDialog(a, { n -> given = n }) {} } } }; compose.waitForIdle()
+            compose.onNodeWithText("Bewertung löschen").assertDoesNotExist(); compose.onNodeWithText("9").performClick(); compose.runOnIdle { assertEquals(9, given) }
+        }
+        list.rate(a, 9); until({ list.ui.value }) { list.ui.value.finished.single().score == 9 }; assertEquals("1 score=9", mal.sent.last())
+        list.disconnect(); mal.server.close()
     }
 }
