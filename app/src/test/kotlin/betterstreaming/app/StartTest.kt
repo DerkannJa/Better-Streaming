@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import okio.buffer
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
@@ -894,5 +895,62 @@ class StartTest {
         assertEquals("https://www.crunchyroll.com/series/SC", series.find("https://www.crunchyroll.com/series/SC", begun))
         assertEquals("gemerkt, nicht neu gefragt", 2, asked)
         assertTrue(CrunchyPage.script(emptySet(), CrunchyPage.LATEST, setOf("G1", "';x")).let { "lookup = [\"G1\"]" in it })
+    }
+
+    @Test fun `Leiste und Sperrbildschirm fuer Netflix und Co`() {
+        val stick = Tv("Stick", Tv.Kind.DIAL, "http://10.0.0.9:8009/apps/YouTube", type = "Fire TV"); val remote = TvRemote(app); remote.select(listOf(stick))
+        var asked = 0; var now: betterstreaming.core.FirePlaying? = betterstreaming.core.FirePlaying(Service.NETFLIX, betterstreaming.core.FirePlaying.State.PLAYING, "Dark", 65.0); var fail = false
+        val fire = FireWatch(app, remote) { asked++; if (fail) error("weg"); now }
+        fire.look(); assertEquals("ohne Freigabe keine Abfrage", 0, asked)
+        app.getSharedPreferences("streaming", Context.MODE_PRIVATE).edit().putBoolean("adb:${stick.key}", true).commit()
+        fire.look(); assertEquals("Dark", fire.ui.value!!.title); assertEquals("Netflix, Stick", fire.ui.value!!.line)
+        // Ein einzelner Aussetzer lässt die Leiste stehen, der zweite nicht.
+        fail = true; fire.look(); assertNotNull(fire.ui.value); fire.look(); assertNull(fire.ui.value); fail = false; now = null; fire.look(); assertNull(fire.ui.value)
+
+        val pressed = mutableListOf<String>(); val shown = androidx.compose.runtime.mutableStateOf(FireUi(stick, betterstreaming.core.FirePlaying(Service.NETFLIX, betterstreaming.core.FirePlaying.State.PLAYING, "Dark", 65.0), android.os.SystemClock.elapsedRealtime()))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { FirePlayer(shown.value, { k -> pressed += k.name }, { pressed += "toggle" }) { pressed += "remote" } } } }
+            compose.onNodeWithText("Dark").assertExists(); compose.onNodeWithText("1:05, Netflix, Stick").assertExists()
+            for (b in listOf("Zurückspulen", "Pause", "Vorspulen", "Fernbedienung öffnen")) compose.onNodeWithContentDescription(b).performClick()
+            compose.runOnIdle { assertEquals(listOf("REWIND", "toggle", "FORWARD", "remote"), pressed); shown.value = shown.value.copy(now = shown.value.now.copy(state = betterstreaming.core.FirePlaying.State.IDLE, title = null, position = null)) }
+            compose.waitForIdle(); compose.onNodeWithText("Netflix").assertExists(); compose.onNodeWithContentDescription("Pause").assertDoesNotExist(); compose.onNodeWithContentDescription("Fernbedienung öffnen").assertExists()
+        }
+        val service = org.robolectric.Robolectric.buildService(FireService::class.java, Intent(app, FireService::class.java)).create().startCommand(0, 1)
+        assertEquals(4, shadowOf(service.get()).lastForegroundNotification.actions.size); assertTrue(FireService.running); service.destroy(); assertFalse(FireService.running)
+        // Der Helfer liegt übersetzt in der App.
+        java.util.zip.ZipInputStream(app.assets.open("tvkeys.jar")).use { zip -> assertEquals("classes.dex", zip.nextEntry.name); assertTrue("betterstreaming/tv/Keys" in String(zip.readBytes(), Charsets.ISO_8859_1)) }
+    }
+
+    /** Fire TV, der nur Text kennt. [quick]: Der Helfer startet dort. */
+    private class FakeStick(val quick: Boolean) : dadb.Dadb {
+        val asked = mutableListOf<String>(); val typed = mutableListOf<String>(); var refuse = false
+        override fun open(destination: String): dadb.AdbStream {
+            val command = destination.substringAfter(':'); asked += command
+            val out = okio.Buffer(); val got = okio.Buffer()
+            fun say(id: Int, text: String) { out.writeByte(id).writeIntLe(text.length).writeUtf8(text) }
+            if ("app_process" in command) { if (quick) { say(1, "ber"); say(1, "eit\n") } else { say(2, "Aborted"); out.writeByte(3).writeIntLe(1).writeByte(134) } }
+            else { if ("echo da" in command) say(1, "da\n"); out.writeByte(3).writeIntLe(1).writeByte(0) }
+            return object : dadb.AdbStream {
+                override val source = object : okio.ForwardingSource(out) {
+                    override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                        while (got.size > 5) { got.skip(1); typed += got.readUtf8(got.readIntLe().toLong()).trim(); say(1, if (refuse) "0\n" else "1\n") }
+                        return super.read(sink, byteCount)
+                    }
+                }.buffer()
+                override val sink = got
+                override fun close() = Unit
+            }
+        }
+        override fun supportsFeature(feature: String) = true
+        override fun close() = Unit
+    }
+
+    @Test fun `Schnelle Tasten mit Rueckfall`() {
+        val stick = FakeStick(true); val line = FireLine(app, stick)
+        line.keys().press(betterstreaming.core.FireKeys.Key.OK); line.keys().press(betterstreaming.core.FireKeys.Key.BACK)
+        assertEquals(listOf("23", "4"), stick.typed); assertEquals("Der Helfer startet nur einmal", 2, stick.asked.size)
+        stick.refuse = true; line.keys().press(betterstreaming.core.FireKeys.Key.UP); assertTrue(stick.asked.last().contains("input keyevent 19"))
+        val old = FakeStick(false); FireLine(app, old).keys().press(betterstreaming.core.FireKeys.Key.OK)
+        assertTrue(old.typed.isEmpty()); assertTrue(old.asked.last().contains("input keyevent 23"))
     }
 }

@@ -209,6 +209,21 @@ class CoreTest {
         assertFailsWith<LoungeException> { TitleSearch().parseLookup("""{"data":null}""") }
     }
 
+    @Test fun `Was am Fire TV laeuft`() {
+        fun top(app: String) = "1000.50 3000.10\n  mResumedActivity: ActivityRecord{1f2 u0 $app/.MainActivity t9}\nMEDIA SESSION SERVICE (dumpsys media_session)\n"
+        fun session(app: String, state: String, meta: String = "null, null, null") = "    Tag $app/Tag (userId=0)\n      ownerPid=1, ownerUid=2, userId=0\n      package=$app\n      active=true\n      state=PlaybackState {state=$state, position=60000, buffered position=0, speed=1.0, updated=990500, actions=1, error=null}\n      metadata: size=3, description=$meta\n"
+        val cr = "com.crunchyroll.crunchyroid"; val nf = "com.netflix.ninja"
+        assertEquals(FirePlaying(Service.CRUNCHYROLL, FirePlaying.State.PLAYING, "Der Turm, Alpha", 70.0), FirePlaying.read(top(cr) + session("com.amazon.x", "3") + session(cr, "3", "Der Turm, Alpha, null")))
+        assertEquals(FirePlaying(Service.NETFLIX, FirePlaying.State.PAUSED, null, 60.0), FirePlaying.read(top(nf) + session(nf, "PAUSED(2)")))
+        assertEquals(FirePlaying(Service.NETFLIX, FirePlaying.State.IDLE), FirePlaying.read(top(nf) + session(nf, "0")))
+        assertEquals(FirePlaying(Service.NETFLIX, FirePlaying.State.UNKNOWN), FirePlaying.read(top(nf) + session(cr, "3")))
+        // Startbildschirm oder YouTube: keine Leiste, auch wenn im Hintergrund noch etwas pausiert ist.
+        assertNull(FirePlaying.read(top("com.spocky.projengmenu") + session(cr, "2"))); assertNull(FirePlaying.read(top("com.amazon.firetv.youtube"))); assertNull(FirePlaying.read(""))
+        val slow = mutableListOf<String>(); val quick = mutableListOf<Int>(); var works = true
+        val keys = FireKeys({ quick += it; works }) { slow += it; "" }
+        keys.press(FireKeys.Key.OK); works = false; keys.press(FireKeys.Key.BACK); assertEquals(listOf(23, 4), quick); assertEquals(listOf("input keyevent 4"), slow)
+    }
+
     @Test fun `Crunchyroll am Fire TV`() {
         val ran = mutableListOf<String>(); var answer = "Starting: Intent"; val screens = ArrayDeque<String>(); var players = ""
         val tv = TvApps { c ->

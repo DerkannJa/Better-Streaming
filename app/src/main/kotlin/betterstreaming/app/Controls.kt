@@ -79,7 +79,13 @@ internal fun QueueSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) = M
 internal fun RemoteButton(ui: RemoteUi, remote: TvRemote, button: @Composable (() -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     button { open = true }
-    if (open) FireRemote(ui.fireTvs, remote::fireKey) { open = false; remote.fireDone() }
+    if (open) RemoteSheet(ui, remote) { open = false }
+}
+
+@Composable
+internal fun RemoteSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
+    LaunchedEffect(Unit) { ui.fireTvs.firstOrNull()?.let(remote::fireReady) }
+    FireRemote(ui.fireTvs, remote::fireKey) { onClose(); remote.fireDone() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

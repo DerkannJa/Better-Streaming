@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private val remote get() = (application as StreamingApp).remote
     private var page by mutableStateOf(Page.YOUTUBE)
     private var pick by mutableStateOf(false)
+    private var keys by mutableStateOf(false)
     private var shared by mutableStateOf<SharedPage?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
         if (savedInstanceState == null) openList(intent)
-        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, shared, { shared = SharedPage(it, System.nanoTime(), play = false); page = Page.WEB }) { page = it } } }
+        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, keys, { keys = it }, shared, { shared = SharedPage(it, System.nanoTime(), play = false); page = Page.WEB }) { page = it } } }
         if (!BuildConfig.DEBUG && savedInstanceState == null) {
             Updates.news(this)?.let(remote::report)
             installIfAsked(intent)
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private fun openList(intent: Intent) {
         if (intent.action == Watchlist.OPEN) { Folds.open(this, intent.getStringArrayExtra(Folds.EXTRA)?.toList() ?: listOf("merken")); page = Page.TITLES }
         if (intent.action == PICK) pick = true
+        if (intent.action == REMOTE) keys = true
         if (intent.action == WEB) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { shared = SharedPage(it, System.nanoTime()); page = Page.WEB }
         // Rückkehr von der Anmeldung im Browser.
         if (intent.dataString?.startsWith(MyAnimeList.REDIRECT) == true) { (application as StreamingApp).anime.finish(intent.dataString!!); Folds.open(this, listOf("anime")); page = Page.TITLES }
@@ -97,6 +99,7 @@ class MainActivity : ComponentActivity() {
         remote.search() // hält auch die IP des gewählten Fernsehers aktuell
         remote.resumeQuietly()
         Updates.visible = true
+        (application as StreamingApp).fire.wake()
         if (!BuildConfig.DEBUG) Updates.start(this, Updates.Trigger.OPEN)
     }
 
@@ -124,7 +127,7 @@ class MainActivity : ComponentActivity() {
         else -> null
     }
 
-    companion object { const val PICK = "betterstreaming.PICK"; const val WEB = "betterstreaming.WEB" }
+    companion object { const val PICK = "betterstreaming.PICK"; const val WEB = "betterstreaming.WEB"; const val REMOTE = "betterstreaming.REMOTE" }
 }
 
 private enum class Page(val label: String, val icon: ImageVector) {
@@ -132,7 +135,7 @@ private enum class Page(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, shared: SharedPage?, onRead: (String) -> Unit, onPage: (Page) -> Unit) {
+private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, keys: Boolean, onKeys: (Boolean) -> Unit, shared: SharedPage?, onRead: (String) -> Unit, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as StreamingApp
     var webHome by remember { mutableIntStateOf(0) }
@@ -145,6 +148,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val titles = remember { TitlesMemory() }
     val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
+    val fireUi by app.fire.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     var search by remember { mutableStateOf<String?>(null) }
@@ -179,6 +183,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 UpdateBar()
                 Player(ui, remote)
                 WebPlayer(webUi, app.webCast)
+                if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle) { onKeys(true) } }
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
                         ShortNavigationBarItem(page == p, { if (p == Page.WEB && page == p) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
@@ -212,6 +217,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
         }
     }
     if (!BuildConfig.DEBUG) { AllowUpdates(); AskUpdate() }
+    if (keys && ui.fireTvs.isNotEmpty()) RemoteSheet(ui, remote) { onKeys(false) }
     if (picking) TvPicker(ui, remote) { onPicking(false); if (remote.ui.value.selected.isEmpty()) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {

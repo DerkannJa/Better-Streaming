@@ -1,0 +1,200 @@
+package betterstreaming.app
+
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import betterstreaming.core.FireKeys.Key
+import betterstreaming.core.FirePlaying
+import betterstreaming.core.FirePlaying.State
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+
+/** Was in Netflix, Crunchyroll usw. am Fire TV [tv] läuft. [at]: Zeitpunkt der Abfrage. */
+data class FireUi(val tv: Tv, val now: FirePlaying, val at: Long) {
+    val title get() = now.title ?: now.service.label
+    val line get() = if (now.title == null) tv.title else "${now.service.label}, ${tv.title}"
+    fun positionNow() = now.position?.let { it + if (now.state == State.PLAYING) (SystemClock.elapsedRealtime() - at) / 1000.0 else 0.0 }
+}
+
+/** Fragt den Fire TV, solange die App offen ist oder die Steuerung auf dem Sperrbildschirm steht. Weckt dort nichts und löst keine Nachfrage aus. */
+class FireWatch(private val app: Context, private val remote: TvRemote, private val ask: (Tv) -> FirePlaying? = remote::firePlaying) {
+    private val live = MutableStateFlow<FireUi?>(null)
+    val ui: StateFlow<FireUi?> = live.asStateFlow()
+    private val bell = Channel<Unit>(Channel.CONFLATED)
+    private var missed = 0
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        scope.launch {
+            while (true) {
+                if (!Updates.visible && !FireService.running) { bell.receive(); continue }
+                look()
+                withTimeoutOrNull(if (live.value == null) 10.seconds else if (Updates.visible) 4.seconds else 12.seconds) { bell.receive() }
+            }
+        }
+    }
+
+    /** Sofort nachsehen, etwa beim Öffnen der App. */
+    fun wake() { bell.trySend(Unit) }
+
+    internal fun look() {
+        val tv = remote.ui.value.fireTvs.firstOrNull()?.takeIf(remote::trusts)
+        // YouTube hat seine eigene Leiste.
+        if (tv == null || remote.ui.value.playing) { live.value = null; return }
+        val now = try { ask(tv).also { missed = 0 } } catch (e: Exception) {
+            Log.i("BetterStreaming", "Stand am Fire TV: $e")
+            if (++missed < 2) return
+            null
+        }
+        live.value = now?.let { FireUi(tv, it, SystemClock.elapsedRealtime()) }
+        if (now != null && now.state != State.IDLE && now.state != State.PAUSED && !FireService.running && Updates.visible)
+            runCatching { app.startForegroundService(Intent(app, FireService::class.java)) }.onFailure { Log.i("BetterStreaming", "Sperrbildschirm: $it") }
+    }
+
+    fun press(key: Key) {
+        val ui = live.value ?: return
+        remote.fireKey(ui.tv) { press(key) }
+        scope.launch { delay(900); wake() }
+    }
+
+    fun toggle() {
+        press(Key.PLAY_PAUSE)
+        // Sofort zeigen; die nächste Abfrage stellt es richtig.
+        live.update { ui ->
+            val next = when (ui?.now?.state) { State.PLAYING -> State.PAUSED; State.PAUSED -> State.PLAYING; else -> return@update ui }
+            ui.copy(now = ui.now.copy(state = next, position = ui.positionNow()), at = SystemClock.elapsedRealtime())
+        }
+    }
+}
+
+/** Steuerung für Netflix, Crunchyroll usw. auf dem Sperrbildschirm. */
+class FireService : Service() {
+    private val fire get() = (application as StreamingApp).fire
+    private val scope = MainScope()
+    private lateinit var session: MediaSession
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+        session = MediaSession(this, "Better Streaming Fire TV").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = fire.toggle()
+                override fun onPause() = fire.toggle()
+                override fun onRewind() = fire.press(Key.REWIND)
+                override fun onFastForward() = fire.press(Key.FORWARD)
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) = act(action)
+            })
+            setSessionActivity(openRemote())
+            isActive = true
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_LOW))
+        scope.launch {
+            fire.ui.map { it?.run { copy(at = 0, now = now.copy(position = null)) } }.distinctUntilChanged().collectLatest {
+                val ui = fire.ui.value
+                if (ui == null || ui.now.state == State.IDLE) { delay(40.seconds); return@collectLatest stopSelf() }
+                show(ui)
+                if (ui.now.state != State.PLAYING) { delay(30.minutes); stopSelf() }
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTE, note(fire.ui.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        intent?.action?.let(::act)
+        return START_NOT_STICKY
+    }
+
+    private fun act(action: String) = when (action) {
+        "toggle" -> fire.toggle()
+        "back" -> fire.press(Key.REWIND)
+        "ahead" -> fire.press(Key.FORWARD)
+        "ok" -> fire.press(Key.OK)
+        else -> Unit
+    }
+
+    private fun show(ui: FireUi) {
+        val paused = ui.now.state == State.PAUSED
+        session.setPlaybackState(
+            PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD)
+                .setState(if (paused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING, ui.positionNow()?.let { (it * 1000).toLong() } ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (paused) 0f else 1f)
+                .addCustomAction("back", "Zurückspulen", R.drawable.ic_rewind).addCustomAction("ahead", "Vorspulen", R.drawable.ic_forward).addCustomAction("ok", "OK", R.drawable.ic_ok).build(),
+        )
+        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, ui.title).putString(MediaMetadata.METADATA_KEY_ARTIST, ui.line).build())
+        getSystemService(NotificationManager::class.java).notify(NOTE, note(ui))
+    }
+
+    private fun note(ui: FireUi?): Notification {
+        val paused = ui?.now?.state == State.PAUSED
+        fun button(icon: Int, label: String, action: String) = Notification.Action.Builder(
+            Icon.createWithResource(this, icon), label, PendingIntent.getService(this, action.hashCode(), Intent(this, FireService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE),
+        ).build()
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_tv).setContentTitle(ui?.title ?: "Fire TV").setContentText(ui?.line)
+            .setContentIntent(openRemote()).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(!paused)
+            .addAction(button(R.drawable.ic_rewind, "Zurückspulen", "back"))
+            .addAction(button(if (paused) R.drawable.ic_play else R.drawable.ic_pause, if (paused) "Weiter" else "Pause", "toggle"))
+            .addAction(button(R.drawable.ic_forward, "Vorspulen", "ahead")).addAction(button(R.drawable.ic_ok, "OK", "ok"))
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2)).build()
+    }
+
+    /** Ein Tipp auf die Anzeige öffnet gleich die ganze Fernbedienung. */
+    private fun openRemote() = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java).setAction(MainActivity.REMOTE), PendingIntent.FLAG_IMMUTABLE)
+
+    override fun onDestroy() {
+        running = false
+        scope.cancel()
+        session.release()
+        super.onDestroy()
+        if (!BuildConfig.DEBUG && !Updates.visible) Updates.afterLeaving(this)
+    }
+
+    companion object {
+        private const val CHANNEL = "Steuerung Fire TV"
+        private const val NOTE = 79
+        @Volatile var running = false
+            private set
+    }
+}
+
+/** Leiste über der Navigation, solange am Fire TV eine der Apps offen ist. */
+@Composable
+internal fun FirePlayer(ui: FireUi, onKey: (Key) -> Unit, onToggle: () -> Unit, onRemote: () -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    val position by produceState(ui.positionNow(), ui) { while (true) { value = ui.positionNow(); delay(500) } }
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(ui.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(listOfNotNull(position?.let(::clock), ui.line).joinToString(", "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (ui.now.state != State.IDLE) {
+            IconButton({ onKey(Key.REWIND) }) { Icon(Icons.Default.FastRewind, "Zurückspulen") }
+            IconButton(onToggle) {
+                val (icon, label) = when (ui.now.state) { State.PAUSED -> Icons.Default.PlayArrow to "Weiter"; State.PLAYING -> Icons.Default.Pause to "Pause"; else -> Icons.Default.PlayCircleOutline to "Wiedergabe oder Pause" }
+                Icon(icon, label, Modifier.size(32.dp))
+            }
+            IconButton({ onKey(Key.FORWARD) }) { Icon(Icons.Default.FastForward, "Vorspulen") }
+        }
+        IconButton(onRemote) { Icon(Icons.Default.SettingsRemote, "Fernbedienung öffnen") }
+    }
+}

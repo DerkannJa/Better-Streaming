@@ -82,7 +82,7 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
             }
             tv.type == "Fire TV" -> {
                 val player = remote.fireTv(tv) { TvApps(it).video(url, video.type) } ?: error("${tv.title}: Dort fehlt ein Videoplayer. Bitte einmal VLC aus dem Amazon-Appstore installieren.")
-                started(tv, mine, Target { name, _ -> remote.fireTv(tv) { shell -> if (name == "stop") TvApps(shell).close(player) else FireKeys(shell).press(FireKeys.Key.PLAY_PAUSE) } })
+                started(tv, mine, Target { name, _ -> remote.fireTv(tv) { shell -> if (name == "stop") TvApps(shell).close(player) else FireKeys(shell = shell).press(FireKeys.Key.PLAY_PAUSE) } })
             }
             tv.type == "LG-Fernseher" -> {
                 remote.lg(tv) { video(url, video.type, video.title) }

@@ -48,6 +48,7 @@
             </intent-filter>
         </activity>
         <service android:name=".WebCastService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".FireService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".PlayerService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".PauseTile" android:exported="true" android:icon="@drawable/ic_pause" android:label="TV-Pause" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>

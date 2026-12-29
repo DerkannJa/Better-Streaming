@@ -34,6 +34,7 @@ class StreamingApp : Application() {
     val crunchy by lazy { CrunchySync(this, anime) }
     val resume by lazy { ResumeList(this) }
     val series by lazy { CrunchySeries(this) }
+    val fire by lazy { FireWatch(this, remote) }
 
     override fun onCreate() {
         super.onCreate()
@@ -291,13 +292,19 @@ class TvRemote(private val app: Context) {
     // --- Fernbedienung für den Fire TV ---
 
     private val keys = Executors.newSingleThreadExecutor()
-    private var line: Pair<String, Dadb>? = null
+    private var line: Pair<String, FireLine>? = null
+
+    private fun line(tv: Tv): FireLine {
+        if (line?.first != tv.host) { closeLine(); line = tv.host to FireLine(app, Dadb.create(tv.host, 5555, adbKey(), 3_000, if (trusts(tv)) 8_000 else 45_000)) }
+        return line!!.second
+    }
 
     /** Die Leitung bleibt zwischen zwei Tasten offen, sonst reagiert der Fire TV träge. */
     fun fireKey(tv: Tv, action: FireKeys.() -> Unit) = keys.execute {
         try {
-            if (line?.first != tv.host) { closeLine(); line = tv.host to Dadb.create(tv.host, 5555, adbKey(), 3_000, 45_000) }
-            FireKeys { line!!.second.shell(it).allOutput }.action()
+            val old = line?.first == tv.host
+            // Eine länger offene Leitung kann inzwischen tot sein, etwa nach einem WLAN-Wechsel.
+            try { line(tv).keys().action() } catch (e: Exception) { if (!old) throw e; closeLine(); line(tv).keys().action() }
             trusted(tv)
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Fernbedienung ${tv.title}", e)
@@ -305,7 +312,18 @@ class TvRemote(private val app: Context) {
             notify(FireAccess.explain(tv.title, e))
         }
     }
-    fun fireDone() = keys.execute(::closeLine)
+    /** Baut die Leitung schon auf, bevor die erste Taste kommt. */
+    fun fireReady(tv: Tv) { if (trusts(tv)) keys.execute { runCatching { line(tv).prepare() }.onFailure { closeLine() } } }
+    /** Läuft am Fire TV noch etwas, bleibt die Leitung für die Leiste offen. */
+    fun fireDone() { if ((app.applicationContext as? StreamingApp)?.fire?.ui?.value == null) keys.execute(::closeLine) }
+    internal fun trusts(tv: Tv) = prefs.getBoolean("adb:${tv.key}", false)
+
+    /** Blockiert. Null, wenn am Fire TV keine der Dienst-Apps offen ist. */
+    internal fun firePlaying(tv: Tv): FirePlaying? = try {
+        keys.submit<FirePlaying?> {
+            try { FirePlaying.read(line(tv).shell(FirePlaying.ASK)).also { if (it != null) line(tv).prepare() } } catch (e: Exception) { closeLine(); throw e }
+        }.get(20, TimeUnit.SECONDS)
+    } catch (e: java.util.concurrent.ExecutionException) { throw e.cause as? Exception ?: e }
     private fun closeLine() { runCatching { line?.second?.close() }; line = null }
 
     fun next() = onAll { control(it) { next() } }
@@ -402,6 +420,7 @@ class TvRemote(private val app: Context) {
                     state.update { it.copy(opening = false) }
                     notify(answers.joinToString("\n"), phone.takeIf { anyFailed.get() > 0 })
                     done()
+                    (app.applicationContext as? StreamingApp)?.fire?.wake()
                 }
                 goal?.takeIf { follow }?.let { settle(tv, it, turn, stale) }
             }
