@@ -239,6 +239,11 @@ class TvApps(private val shell: (String) -> String) {
     fun open(service: Service, url: String?): Result {
         val installed = installed()
         val app = service.packages.firstNotNullOfOrNull { part -> installed.firstOrNull { part in it } } ?: return Result.NOT_INSTALLED
+        if (service == Service.CRUNCHYROLL) {
+            if (url != null && crunchyroll(app, url)) return Result.TITLE
+            if (start(app)) return Result.APP_ONLY
+            throw LoungeException("${service.label} lässt sich am Fernseher nicht starten")
+        }
         // Die Adresse kommt aus dem Netz und landet in einer Shell: nur unverfängliche Zeichen zulassen.
         if (url != null && ADDRESS.matches(url)) {
             val extra = if (service == Service.NETFLIX) " -e source 30" else ""
@@ -252,6 +257,40 @@ class TvApps(private val shell: (String) -> String) {
         }
         if (start(app)) return Result.APP_ONLY
         throw LoungeException("${service.label} lässt sich am Fernseher nicht starten")
+    }
+
+    /** Die Crunchyroll-App am Fernseher nimmt keine Webadressen, nur eigene Links ohne Rechnername; eine Folge heißt dort „episode“. */
+    private fun crunchyroll(app: String, url: String): Boolean {
+        val (kind, id) = CRUNCHYROLL.find(url)?.destructured ?: return false
+        val start = "am start -a android.intent.action.VIEW -d 'crunchyroll://${if (kind == "watch") "episode" else "series"}/$id' -p $app"
+        var answer = shell(start)
+        // Dann kam nur die App nach vorn, der Link aber nicht an.
+        if ("brought to the front" in answer) answer = shell("$start --activity-clear-task")
+        return "Error" !in answer && "Exception" !in answer
+    }
+
+    /**
+     * Nach dem Start fragt Crunchyroll oft erst nach dem Profil und vergisst dabei den Titel. Wartet, bis Folge oder Serie
+     * offen ist, und schickt den Link von der Startseite aus noch einmal. [onWait]: es dauert, wohl wegen der Profilwahl.
+     * Ergebnis: null, wenn es geklappt hat oder jemand am Fernseher woanders hin ist, sonst der Bildschirm, auf dem es hängt.
+     */
+    fun settle(url: String, wanted: () -> Boolean, onWait: () -> Unit, pause: (Long) -> Unit = Thread::sleep): String? {
+        val app = installed().firstOrNull { "crunchyroll" in it } ?: return null
+        var seen = false; var home = 0; var sent = 0; var last = ""
+        for (round in 1..45) {
+            pause(2_000)
+            if (!wanted()) return null
+            val top = shell("dumpsys activity activities | grep -E 'ResumedActivity'").lines().firstOrNull { "ActivityRecord" in it }.orEmpty()
+            val screen = Regex(Regex.escape(app) + """/([A-Za-z0-9_.$]+)""").find(top)?.groupValues?.get(1)
+            if (screen == null) { if (seen || round >= 8) return null else continue }
+            seen = true; last = screen.substringAfterLast('.')
+            if (last.startsWith("Player") || last.startsWith("ShowDetails")) return null
+            if (round == 3) onWait()
+            // Erst wenn die Startseite stehen bleibt; die Abstände wachsen, falls dort noch die Profilwahl offen ist.
+            if (last == "MainActivity") home++ else home = 0
+            if (home >= 2 + sent) { if (sent == 4) return last; crunchyroll(app, url); sent++; home = 0 }
+        }
+        return last
     }
 
     /** Öffnet eine Videoadresse in einem Player auf dem Fire TV; null, wenn keiner da ist, sonst dessen Kennung. */
@@ -271,6 +310,7 @@ class TvApps(private val shell: (String) -> String) {
         val TYPE = Regex("""[A-Za-z0-9/-]+""")
         val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
         val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
+        val CRUNCHYROLL = Regex("""^https://(?:www\.)?crunchyroll\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(watch|series)/([A-Z0-9]{1,40})(?=[/?#]|$)""")
         val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")
     }
 }

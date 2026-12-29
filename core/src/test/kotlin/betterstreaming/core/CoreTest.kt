@@ -209,6 +209,34 @@ class CoreTest {
         assertFailsWith<LoungeException> { TitleSearch().parseLookup("""{"data":null}""") }
     }
 
+    @Test fun `Crunchyroll am Fire TV`() {
+        val ran = mutableListOf<String>(); var answer = "Starting: Intent"; val screens = ArrayDeque<String>()
+        val tv = TvApps { c ->
+            ran += c
+            when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.startsWith("am") -> answer; c.startsWith("dumpsys") -> "  mResumedActivity: ActivityRecord{1f u0 ${screens.removeFirst()} t9}"; else -> "Events injected: 1" }
+        }
+        fun links() = ran.filter { it.startsWith("am") }.map { it.substringAfter("-d '").substringBefore("'") + if ("clear-task" in it) " neu" else "" }
+        val episode = "https://www.crunchyroll.com/watch/GYK5PJV7R/enter-naruto-uzumaki"
+        assertEquals(TvApps.Result.TITLE, tv.open(Service.CRUNCHYROLL, episode)); assertEquals(listOf("crunchyroll://episode/GYK5PJV7R"), links())
+        ran.clear(); assertEquals(TvApps.Result.TITLE, tv.open(Service.CRUNCHYROLL, "https://www.crunchyroll.com/de/series/GR49G9VP6/sword-art-online")); assertEquals(listOf("crunchyroll://series/GR49G9VP6"), links())
+        ran.clear(); assertEquals(TvApps.Result.APP_ONLY, tv.open(Service.CRUNCHYROLL, "https://www.crunchyroll.com/naruto';reboot;'")); assertTrue(links().isEmpty() && ran.none { "reboot" in it })
+        ran.clear(); answer = "Warning: Activity not started, its current task has been brought to the front"; tv.open(Service.CRUNCHYROLL, episode); assertEquals(listOf("crunchyroll://episode/GYK5PJV7R", "crunchyroll://episode/GYK5PJV7R neu"), links())
+        ran.clear(); answer = "Error: unable to resolve Intent"; assertEquals(TvApps.Result.APP_ONLY, tv.open(Service.CRUNCHYROLL, episode)); answer = "Starting: Intent"
+
+        val cr = "com.crunchyroll.crunchyroid/"; var waits = 0
+        fun settle(vararg s: String, wanted: () -> Boolean = { true }): String? { ran.clear(); waits = 0; screens.clear(); screens += s; return tv.settle(episode, wanted, { waits++ }) {} }
+        // Geht gleich auf: nichts nachschicken, nichts melden.
+        assertNull(settle("$cr.startup.ui.StartupActivity", "$cr.player.ui.PlayerActivity")); assertEquals(0, links().size + waits)
+        // Profilwahl: warten, danach von der Startseite aus noch einmal.
+        assertNull(settle(*Array(20) { "$cr.profiles.WhoActivity" }, "$cr.main.ui.MainActivity", "$cr.main.ui.MainActivity", "${cr}com.crunchyroll.showdetails.ui.ShowDetailsActivity"))
+        assertEquals(listOf("crunchyroll://episode/GYK5PJV7R"), links()); assertEquals(1, waits)
+        // Bleibt es auf der Startseite, ist nach vier Versuchen Schluss.
+        assertEquals("MainActivity", settle(*Array(45) { "$cr.main.ui.MainActivity" })); assertEquals(4, links().size)
+        // Wer am Fernseher weggeht oder etwas anderes öffnet, wird nicht zurückgeholt.
+        assertNull(settle("$cr.main.ui.MainActivity", "com.netflix.ninja/.MainActivity")); assertTrue(links().isEmpty())
+        assertNull(settle("$cr.main.ui.MainActivity") { false }); assertTrue(links().isEmpty())
+    }
+
     @Test fun `Dienste am Fire TV`() {
         val ran = mutableListOf<String>()
         fun tv(start: String) = TvApps { c ->

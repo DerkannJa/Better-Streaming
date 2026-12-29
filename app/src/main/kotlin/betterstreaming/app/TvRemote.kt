@@ -364,6 +364,7 @@ class TvRemote(private val app: Context) {
     /** [page]: was am Handy aufgeht, falls es am Fernseher nicht geht; dort soll nichts von selbst abspielen. */
     fun open(service: Service, url: String?, page: String? = url, done: () -> Unit = {}) {
         val phone = PhoneLink(service, page)
+        val turn = opened.incrementAndGet()
         val targets = state.value.selected
         if (targets.isEmpty()) { notify("Kein Fernseher ausgewählt", phone); return done() }
         // Chromecast und Co. nehmen einen Dienst nur von dessen eigener App an.
@@ -377,6 +378,7 @@ class TvRemote(private val app: Context) {
         val anyFailed = AtomicInteger()
         targets.forEach { tv ->
             thread(isDaemon = true) {
+                var follow = false
                 answers += try { tv.let {
                     if (tv.type == "LG-Fernseher") {
                         lg(tv, service, url)
@@ -385,7 +387,7 @@ class TvRemote(private val app: Context) {
                     check(tv.kind == Tv.Kind.DIAL && tv.type == "Fire TV") { "${tv.title}: ${service.label} geht dort nur über die App am Handy" }
                     if (!prefs.getBoolean("adb:${tv.key}", false)) notify("${tv.title}: Falls dort eine Nachfrage erscheint, „Immer zulassen“ bestätigen")
                     when (fireTv(tv) { TvApps(it).open(service, url) }) {
-                        TvApps.Result.TITLE -> "${service.label} öffnet auf ${tv.title}"
+                        TvApps.Result.TITLE -> { follow = service == Service.CRUNCHYROLL; "${service.label} öffnet auf ${tv.title}" }
                         TvApps.Result.APP_ONLY -> if (url == null) "${service.label} öffnet auf ${tv.title}" else "${tv.title}: nur ${service.label} geöffnet, Titel dort suchen"
                         TvApps.Result.NOT_INSTALLED -> error("${service.label} ist auf ${tv.title} nicht installiert")
                     }
@@ -399,9 +401,18 @@ class TvRemote(private val app: Context) {
                     notify(answers.joinToString("\n"), phone.takeIf { anyFailed.get() > 0 })
                     done()
                 }
+                if (follow && url != null) settle(tv, url, turn)
             }
         }
     }
+
+    private val opened = AtomicInteger()
+
+    /** Bleibt nach dem Start dran, bis Crunchyroll wirklich beim Titel ist. */
+    private fun settle(tv: Tv, url: String, turn: Int) = try {
+        fireTv(tv) { TvApps(it).settle(url, { opened.get() == turn }, { notify("Falls ${tv.title} nach dem Profil fragt: auswählen, der Titel öffnet sich danach von selbst") }) }
+            ?.let { notify("${tv.title}: Crunchyroll öffnet den Titel nicht (hängt bei $it)") }
+    } catch (e: Exception) { Log.w("BetterStreaming", "Crunchyroll auf ${tv.title}", e) }
 
     private fun lg(tv: Tv, service: Service, url: String?) = lg(tv) { open(service, url) }
 
