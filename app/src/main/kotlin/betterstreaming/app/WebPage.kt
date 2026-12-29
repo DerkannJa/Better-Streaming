@@ -102,12 +102,13 @@ internal fun address(text: String): String {
 }
 
 /** Geteilter Link; [id] unterscheidet zweimal dasselbe. */
-data class SharedPage(val url: String, val id: Long)
+/** [play]: das Video der Seite geht gleich an den Fernseher; sonst wird nur gelesen, und „Zurück“ führt dorthin, wo man herkam. */
+data class SharedPage(val url: String, val id: Long, val play: Boolean = true)
 
 /** Beliebige Webseiten, deren Videos an den Fernseher gehen. [shared] öffnet sich sofort und spielt dort von selbst. Jede Änderung von [home] führt zur Startseite. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, cast: WebCast, modifier: Modifier, onPick: () -> Unit, onYouTube: (YouTubeLink) -> Unit) {
+fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, cast: WebCast, modifier: Modifier, onPick: () -> Unit, onReturn: () -> Unit = {}, onYouTube: (YouTubeLink) -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val ui by remote.ui.collectAsStateWithLifecycle()
@@ -122,6 +123,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     var canGoBack by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<SharedPage?>(null) }
+    var reading by remember { mutableStateOf(false) }
     val guard = remember { BackGuard() }
     val fresh = remember { booleanArrayOf(false) } // Die nächste Seite beginnt einen neuen Verlauf.
     val web = remember {
@@ -167,7 +169,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             }
         }
     }
-    fun leave() { opened = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
+    fun leave() { opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
     fun open(url: String) { if (!opened) fresh[0] = true; opened = true; focus.clearFocus(); web.loadUrl(url) }
     fun send(video: WebVideo) {
         waiting = null; choosing = false
@@ -176,7 +178,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
-    LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared; open(shared.url) } }
+    LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
     LaunchedEffect(home) { if (home > 0) leave() }
     LaunchedEffect(waiting, ui.selected.isEmpty()) { if (waiting != null && ui.selected.isEmpty()) onPick() }
     LaunchedEffect(waiting, videos.isNotEmpty(), ui.selected.isEmpty()) {
@@ -185,7 +187,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
         delay(1_200) // Übersicht und einzelne Qualitäten kommen kurz nacheinander.
         finds.videos.value.lastOrNull()?.let(::send) // Das erste der Seite ist das geteilte, spätere sind Vorschläge.
     }
-    BackHandler(visible && opened) { if (canGoBack && !guard.stuck(web.url, SystemClock.elapsedRealtime())) web.goBack() else leave() }
+    BackHandler(visible && opened) { if (canGoBack && !guard.stuck(web.url, SystemClock.elapsedRealtime())) web.goBack() else { val back = reading; leave(); if (back) onReturn() } }
     if (!visible) return
     Column(modifier) {
         Row(Modifier.padding(start = if (opened) 4.dp else 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,7 +195,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             OutlinedTextField(
                 if (text == "about:blank") "" else text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Adresse oder Suche") },
                 trailingIcon = { if (text.isNotEmpty()) IconButton({ text = "" }) { Icon(Icons.Default.Clear, "Eingabe löschen") } },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (text.isNotBlank()) open(address(text)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (text.isNotBlank()) { reading = false; open(address(text)) } },
             )
             CastButton(ui, onClick = onPick)
         }

@@ -173,11 +173,11 @@ class StartTest {
         ActivityScenario.launch(ComponentActivity::class.java).use { s ->
             s.onActivity { it.setContent { StreamingTheme { AskUpdate(update.value) { pressed++ } } } }
             compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
-            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.LOADING, 98, 10) }
+            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.LOADING, 98, 10) }; compose.waitForIdle()
             compose.onNodeWithText("Später").performClick()
             compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.READY, 98) }
             compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
-            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.AVAILABLE, 99) }
+            compose.runOnIdle { update.value = UpdateUi(UpdateUi.Step.AVAILABLE, 99) }; compose.waitForIdle()
             compose.onNodeWithText("Aktualisieren").performClick()
             compose.onNodeWithText("Update verfügbar").assertDoesNotExist()
             compose.runOnIdle { assertEquals(1, pressed) }
@@ -685,5 +685,26 @@ class StartTest {
         rows = listOf(row("B", "Beta Final", 12)); refuse = { it.startsWith("PUT") }; sync.sync(); assertTrue(sync.ui.value.open.any { it.season == "B" })
         refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem)
         sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `IMDb-Wert oeffnet die Seite und Zurueck fuehrt wieder zum Titel`() {
+        val t = title("i").copy(details = betterstreaming.core.Details(rating = 8.9, imdb = "tt22248376")); val opened = mutableListOf<String>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, {}, onImdb = { opened += it }) { _, _ -> } } } }
+            compose.onNodeWithText("IMDb 8,9").performClick(); compose.runOnIdle { assertEquals(listOf("https://www.imdb.com/title/tt22248376/"), opened) }
+        }
+        // Nur lesen: spielt nichts ab, fragt nicht nach einem Gerät, und Zurück verlässt die Seite in einem Schritt.
+        val shared = androidx.compose.runtime.mutableStateOf<SharedPage?>(null); var picks = 0; var returns = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            val main = app as StreamingApp
+            s.onActivity { it.setContent { StreamingTheme { WebPage(true, shared.value, 0, main.remote, main.webCast, androidx.compose.ui.Modifier, { picks++ }, { returns++ }) {} } } }
+            compose.runOnIdle { shared.value = SharedPage(opened[0], 1, play = false) }; compose.waitForIdle()
+            compose.onNodeWithContentDescription("Seite schließen").assertIsDisplayed(); assertEquals(0, picks)
+            s.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+            assertEquals(1, returns); compose.onNodeWithText("Videos von Webseiten").assertIsDisplayed()
+            // Geteilte Seiten spielen weiterhin von selbst, Zurück führt dort zur Startseite.
+            compose.runOnIdle { shared.value = SharedPage("https://example.com/", 2) }; compose.waitForIdle(); assertEquals(1, picks)
+            s.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle(); assertEquals(1, returns)
+        }
     }
 }

@@ -39,8 +39,8 @@ data class Episode(val season: Int, val number: Int) : Comparable<Episode> {
     override fun toString() = "Staffel $season, Folge $number"
 }
 
-/** [rating]: IMDb-Wert. [age]: Altersfreigabe. */
-data class Details(val minutes: Int? = null, val rating: Double? = null, val age: Int? = null, val genres: List<String> = emptyList(), val text: String = "")
+/** [rating]: IMDb-Wert. [age]: Altersfreigabe. [imdb]: Kennung bei IMDb, z. B. „tt22248376“. */
+data class Details(val minutes: Int? = null, val rating: Double? = null, val age: Int? = null, val genres: List<String> = emptyList(), val text: String = "", val imdb: String? = null)
 
 /** [offers]: in den eigenen Diensten enthalten. [elsewhere]: alles andere, je Art der günstigste Preis zuerst. */
 data class Title(
@@ -54,6 +54,9 @@ data class Title(
 ) {
     /** Der billigste Weg, den Titel zu sehen, wenn ihn kein eigener Dienst hat. */
     val cheapest: Elsewhere? get() = elsewhere.firstOrNull { it.kind == Elsewhere.Kind.FREE } ?: elsewhere.filter { it.price != null && !it.needsPrime }.minByOrNull { it.price!! }
+
+    /** Seite des Titels bei IMDb; ohne bekannte Kennung die Suche dort. Null, wenn IMDb ihn nicht kennt. */
+    val imdb: String? get() = details.imdb?.let { "https://www.imdb.com/title/$it/" } ?: details.rating?.let { "https://www.imdb.com/find/?q=" + java.net.URLEncoder.encode(listOfNotNull(name, year).joinToString(" "), "UTF-8") }
 }
 
 /** Wonach „Was schauen wir?“ auswählt. */
@@ -146,6 +149,7 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
                 content.optString("ageCertification").toIntOrNull(),
                 content.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.getJSONObject(it).optString("translation") } }.orEmpty(),
                 if (content.isNull("shortDescription")) "" else content.optString("shortDescription"),
+                content.optJSONObject("externalIds")?.optString("imdbId")?.takeIf(IMDB::matches),
             ),
             leaves(offers.filter { own(it) != null }), episode(node, ::own),
         )
@@ -198,7 +202,8 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         /** Kurznamen der eigenen Dienste, passend zu [Service.catalog]. */
         val OWN = listOf("cru", "nfx", "nfa", "dnp", "twc", "etv", "mag")
         val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
-        const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl runtime ageCertification shortDescription genres{translation(language:\"de\")} scoring{imdbScore}} " +
+        private val IMDB = Regex("tt[0-9]{5,12}")
+        const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl runtime ageCertification shortDescription genres{translation(language:\"de\")} scoring{imdbScore} externalIds{imdbId}} " +
             "offers(country:DE,platform:WEB){monetizationType presentationType retailPriceValue currency standardWebURL availableTo " +
             "package{technicalName clearName planOffers(country:DE,platform:WEB){retailPriceValue durationDays isTrial}}}}"
         const val SEARCH = "query(\$s:String!){popularTitles(country:DE,first:20,filter:{searchQuery:\$s}){edges{node{...F}}}}$FIELDS"

@@ -643,4 +643,12 @@ class CoreTest {
         // Vierte Folge lief heute.
         assertFalse(at(3, 12, true)); assertTrue(at(4, 12, true)); assertTrue(at(4, 0, true)); assertFalse(at(4, 12, true, "2026-12")); assertFalse(at(0, 12, true, "2027-01-05"))
     }
+
+    @Test fun `IMDb-Link trifft den Titel, sonst die Suche`() {
+        fun parse(ids: String, score: String = "8.9") = TitleSearch().parse("""{"data":{"popularTitles":{"edges":[{"node":{"id":"a","objectType":"SHOW","content":{"title":"A & B","originalReleaseYear":2023,"scoring":{"imdbScore":$score}$ids},"offers":[]}}]}}}""").single().imdb
+        assertEquals("https://www.imdb.com/title/tt22248376/", parse(""","externalIds":{"imdbId":"tt22248376"}"""))
+        assertEquals("https://www.imdb.com/title/tt22248376/", parse(""","externalIds":{"imdbId":"tt22248376"}""", "null"))
+        for (bad in listOf("", ""","externalIds":{"imdbId":null}""", ""","externalIds":{"imdbId":"../boese"}""")) assertEquals("https://www.imdb.com/find/?q=A+%26+B+2023", parse(bad))
+        assertNull(parse("", "null"))
+    }
 }

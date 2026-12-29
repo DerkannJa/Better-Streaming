@@ -38,9 +38,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Überlebt den Wechsel der Seite, damit man etwa nach einem Blick zu IMDb genau dort weitermacht. */
+class TitlesMemory {
+    internal var query by mutableStateOf("")
+    internal var titles by mutableStateOf(emptyList<Title>())
+    internal var fresh by mutableStateOf<List<Title>?>(null)
+    internal var popular by mutableStateOf<List<Title>?>(null)
+    internal var details by mutableStateOf<Title?>(null)
+}
+
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, onTrailer: (Title) -> Unit = {}, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
@@ -53,7 +62,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         text = now
     }
     BackHandler(text.isNotEmpty()) { text = ""; focus.clearFocus(); scope.launch { withFrameNanos {}; list.scrollToItem(row, offset) } }
-    var titles by remember { mutableStateOf(emptyList<Title>()) }
+    var titles by memory::titles
     var status by remember { mutableStateOf<String?>(null) }
     val remembered by watchlist.items.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -62,11 +71,13 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     }
     LaunchedEffect(text) {
         val query = text.trim()
-        if (query.length < 2) { titles = emptyList(); status = null; return@LaunchedEffect }
+        if (query == memory.query && titles.isNotEmpty()) return@LaunchedEffect // Zurück von einer anderen Seite.
+        if (query.length < 2) { memory.query = ""; titles = emptyList(); status = null; return@LaunchedEffect }
         delay(400)
         status = "Suche läuft"
         try {
             titles = withContext(Dispatchers.IO) { TitleSearch().search(query) }
+            memory.query = query
             status = if (titles.isEmpty()) "Nichts gefunden" else null
         } catch (e: CancellationException) {
             throw e
@@ -75,13 +86,13 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             status = "Suche nicht erreichbar"
         }
     }
-    var fresh by remember { mutableStateOf<List<Title>?>(null) }
-    var popular by remember { mutableStateOf<List<Title>?>(null) }
-    var details by remember { mutableStateOf<Title?>(null) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.let { fresh = it.getOrDefault(emptyList()) } }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.let { popular = it.getOrDefault(emptyList()) } }
+    var fresh by memory::fresh
+    var popular by memory::popular
+    var details by memory::details
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.let { fresh = it.getOrDefault(fresh.orEmpty()) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.let { popular = it.getOrDefault(popular.orEmpty()) } }
     details?.let { title ->
-        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, { s, u -> remote.open(s, u); details = null }) { details = null }
+        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, onImdb, { s, u -> remote.open(s, u); details = null }) { details = null }
     }
     LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
         // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
@@ -100,7 +111,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             Fold("merken", "Für später (${remembered.size})", if (news > 0) "$news jetzt bei deinen Diensten" else null) {
                 Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
                 remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
-                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) } }
+                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> remote.open(s, u) } }
                 }
             }
         }
@@ -116,7 +127,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         // Läuft von selbst, deshalb ganz unten.
         if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, ::search) }
         items(titles, { "titel" + it.id }) { title ->
-            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer) { s, u -> remote.open(s, u) }
+            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> remote.open(s, u) }
         }
         if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
     }
@@ -124,7 +135,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, limit: Double? = null, onAlarm: ((Double?) -> Unit)? = null, onTrailer: ((Title) -> Unit)? = null, onOpen: (Service, String) -> Unit) = Row {
+internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, limit: Double? = null, onAlarm: ((Double?) -> Unit)? = null, onTrailer: ((Title) -> Unit)? = null, onImdb: (String) -> Unit = {}, onOpen: (Service, String) -> Unit) = Row {
     var asking by remember { mutableStateOf(false) }
     var all by rememberSaveable(title.id) { mutableStateOf(false) }
     val browser = LocalUriHandler.current
@@ -135,6 +146,7 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
             Column(Modifier.weight(1f)) {
                 Text(title.name, style = MaterialTheme.typography.titleMedium)
                 Text(facts(title), style = MaterialTheme.typography.bodySmall)
+                ImdbBadge(title, onImdb)
                 if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
             }
             IconToggleButton(remembered, { onRemember() }) {

@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
         if (savedInstanceState == null) openList(intent)
-        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, shared) { page = it } } }
+        setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, shared, { shared = SharedPage(it, System.nanoTime(), play = false); page = Page.WEB }) { page = it } } }
         if (!BuildConfig.DEBUG && savedInstanceState == null) {
             Updates.news(this)?.let(remote::report)
             installIfAsked(intent)
@@ -132,7 +132,7 @@ private enum class Page(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, shared: SharedPage?, onPage: (Page) -> Unit) {
+private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, shared: SharedPage?, onRead: (String) -> Unit, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as StreamingApp
     var webHome by remember { mutableIntStateOf(0) }
@@ -140,7 +140,9 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val trail = remember { mutableStateListOf<Page>() }
     var last by remember { mutableStateOf(page) }
     LaunchedEffect(page) { if (page != last) { trail.removeAll { it == last || it == page }; trail += last; last = page } }
-    BackHandler(trail.isNotEmpty() || page != Page.YOUTUBE) { last = trail.removeLastOrNull() ?: Page.YOUTUBE; onPage(last) }
+    fun back() { last = trail.removeLastOrNull() ?: Page.YOUTUBE; onPage(last) }
+    BackHandler(trail.isNotEmpty() || page != Page.YOUTUBE) { back() }
+    val titles = remember { TitlesMemory() }
     val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -193,8 +195,8 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 // Entsteht erst beim ersten Besuch und bleibt dann stehen.
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
-                if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
+                if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }, ::back) { waiting = it }
+                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }, titles, onRead) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }

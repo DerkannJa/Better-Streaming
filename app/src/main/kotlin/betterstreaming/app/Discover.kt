@@ -11,7 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,8 +35,18 @@ internal fun parseEuro(text: String): Double? = text.replace("€", "").trim().r
 internal fun facts(title: Title): String = listOfNotNull(
     if (title.series) "Serie" else "Film", title.year?.toString(),
     title.details.minutes?.let { if (title.series) "$it Min. je Folge" else if (it >= 60) "${it / 60} Std. ${it % 60} Min." else "$it Min." },
-    title.details.age?.let { "ab $it" }, title.details.rating?.let { "IMDb " + "%.1f".format(Locale.GERMANY, it) },
+    title.details.age?.let { "ab $it" },
 ).joinToString(", ")
+
+/** Gelber IMDb-Wert, führt zur Seite des Titels. */
+@Composable
+internal fun ImdbBadge(title: Title, onImdb: (String) -> Unit) {
+    val url = title.imdb ?: return
+    val score = title.details.rating?.let { "IMDb " + "%.1f".format(Locale.GERMANY, it) } ?: "IMDb"
+    Surface({ onImdb(url) }, Modifier.semantics { contentDescription = "$score, ${title.name} bei IMDb öffnen" }, shape = MaterialTheme.shapes.small, color = Color(0xFFF5C518), contentColor = Color.Black) {
+        Text(score, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+    }
+}
 
 @Composable
 internal fun Shelf(key: String, label: String, titles: List<Title>?, onPick: (Title) -> Unit) {
@@ -90,10 +103,10 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onOpen: (Service, String) -> Unit, onClose: () -> Unit) {
+internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onImdb: (String) -> Unit, onOpen: (Service, String) -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TitleRow(title, remembered, false, onRemember, onTrailer = onTrailer, onOpen = onOpen)
+            TitleRow(title, remembered, false, onRemember, onTrailer = onTrailer, onImdb = onImdb, onOpen = onOpen)
             if (title.details.text.isNotEmpty()) Text(title.details.text, style = MaterialTheme.typography.bodyMedium)
         }
     }
