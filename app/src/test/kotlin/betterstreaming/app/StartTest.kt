@@ -520,4 +520,22 @@ class StartTest {
         assertEquals(before, mal.sent.size)
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
+
+    @Test fun `Ausgeblendete Staffel laesst sich zurueckholen`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        // In der alten Version mit dem X ausgeblendet, der Titel ist nicht gespeichert.
+        val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("profile", "P").putBoolean("agreed", true).putString("rule:GA", "-").commit()
+        val asked = mutableListOf<Boolean>()
+        val sync = CrunchySync(app, list) { _, all -> asked += all; CrunchyHistory("P", org.json.JSONArray(listOf(org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 19).put("played", "2026-12-01").put("watched", true))), mapOf("GA" to 1)) }
+        assertTrue(sync.sync()); assertTrue(mal.sent.isEmpty()); assertEquals(listOf("GA"), sync.ui.value.ruled.map { it.season }); assertTrue(sync.ignored(sync.ui.value.ruled.single()))
+        assertTrue(sync.sync()); assertEquals(listOf(true, false), asked)
+        sync.restore(sync.ui.value.ruled.single()); until({ mal.sent }) { mal.sent.size == 2 }; until({ sync.ui.value }) { !sync.ui.value.busy }
+        assertEquals(listOf("1 num_watched_episodes=12&status=completed", "3 num_watched_episodes=7&status=watching"), mal.sent.toList())
+        assertTrue(sync.ui.value.ruled.isEmpty() && sync.ui.value.open.isEmpty())
+        // Ausblenden bleibt über einen Neustart hinweg umkehrbar.
+        sync.ignore(betterstreaming.core.Seen("GZ", "Zeta", "Zeta", 1, 2, "2026-12-01", 1)); assertEquals(listOf("GZ"), CrunchySync(app, list) { _, _ -> error("") }.ui.value.ruled.map { it.season })
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
 }

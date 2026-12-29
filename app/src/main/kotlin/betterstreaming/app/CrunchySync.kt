@@ -36,10 +36,10 @@ internal class CrunchyLoginException : Exception("Bitte neu bei Crunchyroll anme
 /** Vorgemerkte Änderung: [anime] steht danach auf Folge [episode]. */
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
 
-/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. */
+/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. */
 data class CrunchyUi(
     val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null,
-    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(),
+    val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(),
 )
 
 /**
@@ -48,7 +48,7 @@ data class CrunchyUi(
  */
 class CrunchySync(private val app: Context, private val anime: AnimeList, private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) }) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
-    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = loadOpen()))
+    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = load("open"), ruled = load("ruled")))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
 
     fun connect(history: CrunchyHistory) {
@@ -74,12 +74,17 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         return guarded {
             val agreed = prefs.getBoolean("agreed", false)
             val starts = prefs.all.filterKeys { it.startsWith("start:") }.entries.associate { it.key.removePrefix("start:") to it.value as Int }
-            val history = fetch(starts.keys, !agreed)
+            // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
+            val rules = prefs.all.keys.filter { it.startsWith("rule:") }.map { it.removePrefix("rule:") }.toSet()
+            val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
+            val history = fetch(starts.keys, !agreed || unnamed)
             if (history.profile != prefs.getString("profile", "")) throw LoungeException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
             prefs.edit { history.starts.forEach { (season, first) -> putInt("start:$season", first) } }
             val all = starts + history.starts
             val recent = CrunchyMatch.read(history.rows, all)
             repair(recent)
+            if (unnamed) keepRuled(live.value.ruled + recent.filter { r -> prefs.contains("rule:${r.season}") && live.value.ruled.none { it.season == r.season } })
+            prefs.edit { putBoolean("named", true) }
             // Offenes noch einmal versuchen, auch wenn es im kurzen Verlauf nicht mehr steht.
             val waiting = live.value.open.filter { old -> recent.none { it.season == old.season } }.map { it.copy(first = all[it.season]) }
             val news = (recent + waiting).filter { it.episode > prefs.getInt("done:${it.season}", 0) && prefs.getString("rule:${it.season}", "") != IGNORE }
@@ -166,14 +171,26 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
     /** Diese Staffel künftig nicht abgleichen. */
     fun ignore(seen: Seen) {
         prefs.edit { putString("rule:${seen.season}", IGNORE) }
+        keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
         live.update { ui -> ui.copy(plan = ui.plan.filter { it.seen.season != seen.season }) }
         keepOpen(live.value.open.filter { it.season != seen.season })
+    }
+
+    fun ignored(seen: Seen) = prefs.getString("rule:${seen.season}", null) == IGNORE
+
+    /** Macht Ausblenden oder Zuordnen rückgängig und ordnet neu zu; geht das nicht sicher, steht die Staffel wieder unter „Zuordnung fehlt“. */
+    fun restore(seen: Seen) = background {
+        prefs.edit { remove("rule:${seen.season}"); remove("done:${seen.season}") }
+        keepRuled(live.value.ruled.filter { it.season != seen.season })
+        keepOpen(live.value.open.filter { it.season != seen.season } + seen)
+        sync()
     }
 
     /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. Liegt die Folge hinter dem Ende, geht es im nächsten Teil weiter. */
     fun assign(seen: Seen, entry: Anime, episode: Int) = background {
         val parts = split(seen, entry, episode) ?: throw LoungeException("${entry.name} hat nur ${entry.total} Folgen, und der nächste Teil ist nicht eindeutig. Bitte den richtigen Teil direkt wählen")
         prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - episode}") }
+        keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
         write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) })
         keepOpen(live.value.open.filter { it.season != seen.season })
     }
@@ -201,11 +218,16 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
 
     private fun tell(title: String, text: String) = Updates.tell(app, title, text, Intent(Watchlist.OPEN), id = title.hashCode(), channel = "Crunchyroll-Abgleich")
 
+    private fun keepRuled(ruled: List<Seen>) {
+        save("ruled", ruled)
+        live.update { it.copy(ruled = ruled) }
+    }
     private fun keepOpen(open: List<Seen>) {
-        prefs.edit { putString("open", JSONArray(open.map(CrunchyMatch::write)).toString()) }
+        save("open", open)
         live.update { it.copy(open = open) }
     }
-    private fun loadOpen() = runCatching { CrunchyMatch.read(JSONArray(prefs.getString("open", "[]")), emptyMap()) }.getOrDefault(emptyList())
+    private fun save(key: String, list: List<Seen>) = prefs.edit { putString(key, JSONArray(list.map(CrunchyMatch::write)).toString()) }
+    private fun load(key: String) = runCatching { CrunchyMatch.read(JSONArray(prefs.getString(key, "[]")), emptyMap()) }.getOrDefault(emptyList())
 
     companion object {
         private const val IGNORE = "-"
