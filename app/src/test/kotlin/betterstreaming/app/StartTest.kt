@@ -565,4 +565,24 @@ class StartTest {
             compose.onNodeWithText("Film oder Serie").assertDoesNotExist(); assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, it.state)
         }
     }
+
+    @Test fun `Sprachfassungen stehen nur einmal da und werden gemeinsam geregelt`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        fun row(season: String, series: String, title: String, episode: Int) = org.json.JSONObject().put("season", season).put("series", series).put("title", title).put("number", 1).put("episode", episode).put("played", "2026-12-01").put("watched", true)
+        // So lag es vor dem Update: jede Fassung einzeln unter „Zuordnung fehlt“.
+        val old = org.json.JSONArray(listOf(row("Z1", "Zeta", "Rest", 3), row("Z2", "Zeta", "Rest (German Dub)", 5), row("A2", "Alpha", "Season 1 Part 2", 8)))
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).putInt("first:A2", 7).putString("open", old.toString()).commit()
+        var rows = listOf(row("Z1", "Zeta", "Rest", 3), row("Z2", "Zeta", "Rest (German Dub)", 5), row("A1", "Alpha", "Season 1 Part 2 (English Dub)", 9))
+        val sync = CrunchySync(app, list) { _, _ -> CrunchyHistory("P", org.json.JSONArray(rows), emptyMap()) }
+        assertEquals(2, sync.ui.value.open.size)
+        sync.sync(); assertEquals(listOf("1 num_watched_episodes=9&status=watching"), mal.sent.toList()); assertEquals(listOf("Z2"), sync.ui.value.open.map { it.season })
+        // Einmal ausgeblendet gilt für jede Fassung, auch für eine neue.
+        sync.ignore(sync.ui.value.open.single()); rows = listOf(row("Z1", "Zeta", "Rest", 9), row("Z3", "Zeta", "Rest (French Dub)", 11)); sync.sync()
+        assertTrue(sync.ui.value.open.isEmpty()); assertEquals(1, mal.sent.size)
+        sync.restore(sync.ui.value.ruled.single()); until({ sync.ui.value }) { sync.ui.value.open.map { it.episode } == listOf(11) && !sync.ui.value.busy }
+        sync.assign(sync.ui.value.open.single(), betterstreaming.core.MyAnimeList("x", mal.url, mal.url).find(betterstreaming.core.MalLogin("A", "R", 0), 2), 11); until({ sync.ui.value }) { sync.ui.value.open.isEmpty() && !sync.ui.value.busy }
+        rows = listOf(row("Z1", "Zeta", "Rest", 12)); sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed", mal.sent.last())
+        sync.disconnect(); list.disconnect(); mal.server.close()
+    }
 }

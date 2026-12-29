@@ -85,10 +85,11 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
             }
         }
     }
-    if (ui.ruled.isNotEmpty()) {
+    val ruled = ui.ruled.distinctBy { it.key }
+    if (ruled.isNotEmpty()) {
         var shown by remember { mutableStateOf(false) }
-        TextButton({ shown = !shown }, contentPadding = PaddingValues(0.dp)) { Text("Ausgeblendet oder zugeordnet (${ui.ruled.size})") }
-        if (shown) ui.ruled.forEach { s ->
+        TextButton({ shown = !shown }, contentPadding = PaddingValues(0.dp)) { Text("Ausgeblendet oder zugeordnet (${ruled.size})") }
+        if (shown) ruled.forEach { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text(s.label); Text(if (sync.ignored(s)) "ausgeblendet" else "von Hand zugeordnet", style = MaterialTheme.typography.bodySmall) }
                 TextButton({ sync.restore(s) }, enabled = !ui.busy) { Text("Zurückholen") }

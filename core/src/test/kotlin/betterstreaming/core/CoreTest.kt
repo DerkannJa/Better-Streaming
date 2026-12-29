@@ -592,4 +592,18 @@ class CoreTest {
         val spin = anime(9, "Kaiju No. 8: Narumi's Week at Work", 4, "special"); val s = Seen("K", "Kaiju No. 8", "Narumi's Week at Work", 1, 4, "2026-12-01", 1)
         assertEquals(9 to 4, CrunchyMatch.match(s, listOf(anime(8, "Kaiju No. 8", 12), spin))?.let { it.first.id to it.second })
     }
+
+    @Test fun `Zerlegte Serie mit vielen Sprachfassungen ist ein Eintrag`() {
+        val clover = Anime(1, "Black Clover", null, 151, 170, "watching", emptySet(), "2017-10-03", "tv")
+        fun seen(id: String, title: String, episode: Int, first: Int?, number: Int = 1) = Seen(id, "Black Clover", title, number, episode, "2026-12-01", first)
+        fun hit(s: Seen, a: Anime = clover) = CrunchyMatch.match(s, listOf(a))?.let { (x, e) -> CrunchyMatch.place(s, x, e, false, { emptyList() }, { emptyList() }) }?.single()?.second
+        assertEquals("Black Clover", CrunchyMatch.query(seen("A", "Season 1 Part 2", 102, 52)))
+        assertEquals(51, hit(seen("A", "Season 1 Part 1", 51, 1))); assertEquals(102, hit(seen("A", "Season 1 Part 2", 102, 52))); assertEquals(169, hit(seen("A", "Season 1 Part 4", 169, 155, 4)))
+        // Zählt der Teil neu ab eins oder ist sein Anfang unbekannt, wird nicht geraten.
+        assertNull(hit(seen("A", "Season 1 Part 2", 12, 1))); assertNull(hit(seen("A", "Season 1 Part 2", 102, null)))
+        // Benannte Abschnitte eines beendeten Eintrags; eine echte zweite Staffel beginnt erst dahinter.
+        assertEquals(120, hit(seen("A", "Spade Kingdom", 120, 103, 3))); assertNull(hit(seen("A", "Season 2", 180, 171, 2))); assertNull(hit(seen("A", "Neue Welt", 3, 1, 2)))
+        val merged = CrunchyMatch.merge(listOf(seen("A", "Season 1 Part 2", 102, null), seen("B", "Season 1 Part 2 (German Dub)", 101, 52), seen("C", "Season 1 Part 1", 50, 1)))
+        assertEquals(listOf("A" to 102, "C" to 50), merged.map { it.season to it.episode }); assertEquals(52, merged.first().first)
+    }
 }

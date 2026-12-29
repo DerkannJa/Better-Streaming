@@ -10,6 +10,8 @@ import org.json.JSONObject
  * zählen die vorige weiter; null, wenn unbekannt. [played]: Zeitpunkt, z. B. „2026-12-28T20:15:00Z“.
  */
 data class Seen(val season: String, val series: String, val title: String, val number: Int, val episode: Int, val played: String, val first: Int?) {
+    /** Gleich für alle Sprachfassungen einer Staffel; Crunchyroll führt jede als eigene. */
+    val key get() = "${CrunchyMatch.plain(series)}|${CrunchyMatch.plain(title)}|$number"
     val label get() = if (CrunchyMatch.plain(title).let { it.isEmpty() || CrunchyMatch.plain(series) in it }) title.ifBlank { series } else "$series: $title"
 }
 
@@ -17,7 +19,8 @@ data class Seen(val season: String, val series: String, val title: String, val n
 object CrunchyMatch {
     private val DUB = Regex("""\s*\([^)]*\b(dub|dubbed|sub|subbed)\b[^)]*\)""", RegexOption.IGNORE_CASE)
     private val ORDINAL = Regex("""\b(\d+)(?:st|nd|rd|th) season\b""")
-    private val BARE = Regex("""season \d+""")
+    private val BARE = Regex("""season \d+( (part|cour) \d+)?""")
+    private val FIRST = Regex("""(?:season 1)?(?: ?(?:part|cour) (\d+))?""")
 
     /** Vergleichsform: ohne Groß- und Kleinschreibung, Akzente, Satzzeichen und Synchronfassung. */
     fun plain(title: String): String = Normalizer.normalize(DUB.replace(title, ""), Normalizer.Form.NFKD).replace(Regex("\\p{M}"), "").lowercase()
@@ -29,7 +32,8 @@ object CrunchyMatch {
         val clean = DUB.replace(seen.title, "").trim()
         return when {
             title.isEmpty() || title == series -> seen.series.takeIf { seen.number <= 1 }
-            BARE.matches(title) -> if (title == "season 1") seen.series else "${seen.series} $clean"
+            FIRST.matches(title) -> seen.series
+            BARE.matches(title) -> "${seen.series} $clean"
             else -> clean
         }
     }
@@ -38,6 +42,9 @@ object CrunchyMatch {
     fun match(seen: Seen, found: List<Anime>): Pair<Anime, Int>? {
         fun named(name: String, kinds: Set<String> = SHOWS) = plain(name).let { p -> found.distinctBy { it.id }.filter { a -> a.kind in kinds && (a.names + a.name).any { plain(it) == p } } }.singleOrNull()
         query(seen)?.let(::named)?.let { anime ->
+            // „Season 1 Part 3“ eines durchlaufenden Eintrags: nur sicher, wenn Crunchyroll dort weiterzählt.
+            val part = FIRST.matchEntire(plain(seen.title))?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            if (part > 1) return if ((seen.first ?: 1) > 1) anime to seen.episode else null
             // Die erste Staffel zählt ab eins, auch wenn Crunchyroll nicht alle Folgen hat.
             val first = if (plain(seen.series).let { s -> (anime.names + anime.name).any { plain(it) == s } }) 1 else seen.first ?: 1
             return anime to seen.episode - maxOf(first, 1) + 1
@@ -45,7 +52,9 @@ object CrunchyMatch {
         // Ableger wie „Kaiju No. 8: Narumi's Week at Work“, bei Crunchyroll eine Staffel der Serie.
         if (plain(seen.title).isNotEmpty() && plain(seen.title) != plain(seen.series)) named("${seen.series} ${seen.title}", SHOWS + EXTRAS)?.let { return it to seen.episode - maxOf(seen.first ?: 1, 1) + 1 }
         // Dauerläufer wie One Piece: bei Crunchyroll in Staffeln zerlegt, bei MyAnimeList ein Eintrag ohne Ende.
-        return named(seen.series)?.takeIf { it.total == 0 && seen.first != null && (seen.number <= 1 || seen.first > 1) }?.let { it to seen.episode }
+        // Beendete ebenso, solange die Staffel mitten im Eintrag beginnt; eine echte zweite Staffel finge erst dahinter an.
+        val first = seen.first ?: return null
+        return named(seen.series)?.takeIf { if (it.total == 0) seen.number <= 1 || first > 1 else first in 2..it.total && seen.episode <= it.total }?.let { it to seen.episode }
     }
 
     /**
@@ -114,6 +123,11 @@ object CrunchyMatch {
         if (!r.optBoolean("watched") || !ID.matches(season) || episode < 1 || r.optString("series").isBlank()) null
         else Seen(season, r.getString("series"), r.optString("title"), r.optInt("number", 1), episode, r.optString("played"), starts[season])
     }.groupBy { it.season }.map { (_, all) -> all.maxBy { it.episode } }
+
+    /** Fasst die Sprachfassungen einer Staffel zusammen; es zählt die weiteste Folge. */
+    fun merge(all: List<Seen>): List<Seen> = all.groupBy { it.key }.values.map { same ->
+        same.maxBy { it.episode }.let { top -> top.copy(first = top.first ?: same.mapNotNull { it.first }.minOrNull()) }
+    }
 
     val ID = Regex("[A-Za-z0-9]{1,40}")
 

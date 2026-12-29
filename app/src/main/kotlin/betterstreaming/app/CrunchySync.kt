@@ -51,7 +51,7 @@ data class CrunchyUi(
  */
 class CrunchySync(private val app: Context, private val anime: AnimeList, private val fetch: (known: Set<String>, all: Boolean) -> CrunchyHistory = { known, all -> CrunchyPage.read(app, known, all) }) {
     private val prefs = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
-    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = load("open"), ruled = load("ruled")))
+    private val live = MutableStateFlow(CrunchyUi(prefs.contains("profile"), last = prefs.getLong("last", 0), open = CrunchyMatch.merge(load("open")), ruled = load("ruled")))
     val ui: StateFlow<CrunchyUi> = live.asStateFlow()
 
     fun connect(history: CrunchyHistory) {
@@ -78,7 +78,7 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
             val agreed = prefs.getBoolean("agreed", false)
             val starts = prefs.all.filterKeys { it.startsWith("first:") }.entries.associate { it.key.removePrefix("first:") to it.value as Int }
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
-            val rules = prefs.all.keys.filter { it.startsWith("rule:") }.map { it.removePrefix("rule:") }.toSet()
+            val rules = prefs.all.keys.filter { it.startsWith("rule:") && '|' !in it }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
             val history = fetch(starts.keys, !agreed || unnamed)
             if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
@@ -89,8 +89,8 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
             if (unnamed) keepRuled(live.value.ruled + recent.filter { r -> prefs.contains("rule:${r.season}") && live.value.ruled.none { it.season == r.season } })
             prefs.edit { putBoolean("named", true) }
             // Offenes noch einmal versuchen, auch wenn es im kurzen Verlauf nicht mehr steht.
-            val waiting = live.value.open.filter { old -> recent.none { it.season == old.season } }.map { it.copy(first = all[it.season]) }
-            val news = (recent + waiting).filter { it.episode > prefs.getInt("done:${it.season}", 0) && prefs.getString("rule:${it.season}", "") != IGNORE }
+            val waiting = live.value.open.map { it.copy(first = all[it.season]) }
+            val news = CrunchyMatch.merge(recent + waiting).filter { it.episode > maxOf(prefs.getInt("done:${it.season}", 0), prefs.getInt("done:${it.key}", 0)) && !ignored(it) }
             work(news, agreed)
             val now = System.currentTimeMillis()
             prefs.edit { putLong("last", now) }
@@ -112,15 +112,15 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         }
         if (agreed) write(plan) else live.update { it.copy(plan = plan) }
         if (!agreed && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
-        val before = live.value.open.map { it.season }.toSet()
+        val before = live.value.open.map { it.key }.toSet()
         keepOpen(open)
-        val fresh = open.filter { it.season !in before }
+        val fresh = open.filter { it.key !in before }
         if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
     }
 
     /** Alle Teile bis zur gesehenen Folge; meist ist es nur einer. */
     private fun locate(seen: Seen): List<Pair<Anime, Int>>? {
-        prefs.getString("rule:${seen.season}", null)?.let { rule ->
+        rule(seen)?.let { rule ->
             val (id, shift) = rule.split(':').map { it.toInt() }
             val entry = anime.use { find(it, id) }
             return CrunchyMatch.parts(seen, entry, seen.episode - shift, ::sequels)
@@ -163,7 +163,14 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         if (plan.isNotEmpty()) anime.refresh()
     }
 
-    private fun done(seen: Seen) = prefs.edit { putInt("done:${seen.season}", seen.episode) }
+    private fun done(seen: Seen) = prefs.edit { putInt("done:${seen.season}", seen.episode); putInt("done:${seen.key}", seen.episode) }
+
+    /** Regeln gelten für alle Sprachfassungen. */
+    private fun rule(seen: Seen) = prefs.getString("rule:${seen.season}", null) ?: prefs.getString("rule:${seen.key}", null)
+    private fun rule(seen: Seen, rule: String) {
+        prefs.edit { putString("rule:${seen.season}", rule); putString("rule:${seen.key}", rule) }
+        keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
+    }
 
     /** Stimmt der Vorschau zu; ab dann läuft alles von selbst. */
     fun agree() = background {
@@ -174,29 +181,28 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
 
     /** Diese Staffel künftig nicht abgleichen. */
     fun ignore(seen: Seen) {
-        prefs.edit { putString("rule:${seen.season}", IGNORE) }
-        keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
-        live.update { ui -> ui.copy(plan = ui.plan.filter { it.seen.season != seen.season }) }
-        keepOpen(live.value.open.filter { it.season != seen.season })
+        rule(seen, IGNORE)
+        live.update { ui -> ui.copy(plan = ui.plan.filter { it.seen.key != seen.key }) }
+        keepOpen(live.value.open.filter { it.key != seen.key })
     }
 
-    fun ignored(seen: Seen) = prefs.getString("rule:${seen.season}", null) == IGNORE
+    fun ignored(seen: Seen) = rule(seen) == IGNORE
 
     /** Macht Ausblenden oder Zuordnen rückgängig und ordnet neu zu; geht das nicht sicher, steht die Staffel wieder unter „Zuordnung fehlt“. */
     fun restore(seen: Seen) = background {
-        prefs.edit { remove("rule:${seen.season}"); remove("done:${seen.season}") }
-        keepRuled(live.value.ruled.filter { it.season != seen.season })
-        keepOpen(live.value.open.filter { it.season != seen.season } + seen)
+        val same = live.value.ruled.filter { it.key == seen.key } + seen
+        prefs.edit { same.flatMap { listOf(it.season, it.key) }.forEach { remove("rule:$it"); remove("done:$it") } }
+        keepRuled(live.value.ruled.filter { it.key != seen.key })
+        keepOpen(live.value.open.filter { it.key != seen.key } + seen)
         sync()
     }
 
     /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. Liegt die Folge hinter dem Ende, geht es im nächsten Teil weiter. */
     fun assign(seen: Seen, entry: Anime, episode: Int) = background {
         val parts = place(seen, entry, episode, true) ?: throw UnclearException("Folge $episode passt nicht zu ${entry.name} (${entry.total} Folgen). Bitte die Staffel wählen, in der die Folge liegt, und deren Nummer dort eintragen.")
-        prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - parts.sumOf { it.second }}") }
-        keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
+        rule(seen, "${entry.id}:${seen.episode - parts.sumOf { it.second }}")
         write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) })
-        keepOpen(live.value.open.filter { it.season != seen.season })
+        keepOpen(live.value.open.filter { it.key != seen.key })
     }
 
     private fun background(block: () -> Unit) { thread(isDaemon = true) { synchronized(this) { guarded(block) } } }
