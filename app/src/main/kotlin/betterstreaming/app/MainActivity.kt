@@ -134,6 +134,7 @@ private enum class Page(val label: String, val icon: ImageVector) {
 private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boolean) -> Unit, shared: SharedPage?, onPage: (Page) -> Unit) {
     val ui by remote.ui.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as StreamingApp
+    var webHome by remember { mutableIntStateOf(0) }
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
@@ -165,7 +166,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 WebPlayer(webUi, app.webCast)
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
-                        ShortNavigationBarItem(page == p, { onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
+                        ShortNavigationBarItem(page == p, { if (p == Page.WEB && page == p) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
                     }
                 }
             }
@@ -185,7 +186,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 // Entsteht erst beim ersten Besuch und bleibt dann stehen.
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
-                if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }) { waiting = it }
+                if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }) { waiting = it }
                 if (page == Page.TITLES && !fullscreen) TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }

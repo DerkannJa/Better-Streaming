@@ -367,7 +367,12 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Web").performClick(); compose.onNodeWithText("TikTok").performClick()
             compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("Web").performClick()
-            compose.onNodeWithText("Adresse oder Suche").assertIsDisplayed()
+            compose.onNodeWithText("Adresse oder Suche").assertIsDisplayed(); compose.onNodeWithText("TikTok").assertDoesNotExist()
+            // Drei Wege hinaus: Knopf oben, „Web“ noch einmal antippen, „Zurück“.
+            compose.onNodeWithContentDescription("Seite schließen").performClick(); compose.onNodeWithText("TikTok").performClick()
+            compose.onNodeWithText("Web").performClick(); compose.onNodeWithText("TikTok").performClick()
+            compose.waitForIdle(); it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("TikTok").assertIsDisplayed()
         }
     }
 
@@ -383,14 +388,20 @@ class StartTest {
         } } }
         val url = "http://127.0.0.1:${server.localPort}"; val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, url, url) }
         fun until(ok: () -> Boolean) { val end = System.nanoTime() + 5_000_000_000; while (!ok() && System.nanoTime() < end) Thread.sleep(20); assertTrue(list.ui.value.toString(), ok()) }
-        val state = android.net.Uri.parse(list.begin("0123456789abcdef")).getQueryParameter("state")
-        list.finish("betterstreaming://mal?code=C&state=$state"); until { list.ui.value.list.size == 1 }
+        list.begin("0123456789abcdef")
+        list.finish("betterstreaming://mal?code=C"); until { list.ui.value.list.size == 1 }
         list.watched(list.ui.value.list.first(), 5); until { list.ui.value.list.first().watched == 5 }
         assertTrue(sent.any { "num_watched_episodes=5" in it })
         assertTrue(AnimeList(app).ui.value.connected)
-        list.finish("betterstreaming://mal?code=X&state=$state"); until { list.ui.value.problem != null }
+        list.finish("betterstreaming://mal?code=X"); until { list.ui.value.problem != null }
         list.disconnect(); assertFalse(AnimeList(app).ui.value.connected)
         server.close()
+    }
+
+    @Test fun `Zurueck bleibt nicht an Weiterleitungen haengen`() {
+        val guard = BackGuard()
+        assertFalse(guard.stuck("a", 10_000)); assertTrue(guard.stuck("a", 11_000))
+        assertFalse(guard.stuck("a", 12_000)); assertFalse(guard.stuck("b", 12_500)); assertFalse(guard.stuck("b", 20_000))
     }
 
     @Test fun `Webvideo ohne Geraet startet nichts`() {

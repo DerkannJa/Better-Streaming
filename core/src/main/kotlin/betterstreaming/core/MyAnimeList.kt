@@ -16,17 +16,20 @@ data class Anime(val id: Int, val name: String, val poster: String?, val watched
 
 /** Offizielle Schnittstelle von MyAnimeList, angemeldet über den Browser (OAuth mit PKCE, ohne Passwort in der App). */
 class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2") {
-    /** Seite zum Anmelden. [verifier] und [state] braucht danach [login]. */
-    fun page(verifier: String, state: String) = "$site/v1/oauth2/authorize?" + LoungeClient.form(
-        mapOf("response_type" to "code", "client_id" to client, "state" to state, "redirect_uri" to REDIRECT, "code_challenge" to verifier, "code_challenge_method" to "plain"),
+    /**
+     * Seite zum Anmelden. [verifier] braucht danach [login]. Bewusst nur die nötigsten Angaben, wie andere Apps sie schicken:
+     * Mit mehr antwortete MyAnimeList nach „Allow“ mit 400. Fremde Antworten scheitern am [verifier].
+     */
+    fun page(verifier: String) = "$site/v1/oauth2/authorize?" + LoungeClient.form(
+        mapOf("client_id" to client, "code_challenge" to verifier, "response_type" to "code"),
     )
 
     /** [answer]: die Adresse, mit der der Browser zurückkommt. Null, wenn abgelehnt oder nicht von uns angestoßen. */
-    fun login(answer: String, verifier: String, state: String): MalLogin? {
+    fun login(answer: String, verifier: String): MalLogin? {
         val query = answer.substringAfter('?', "").substringBefore('#').split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
         val code = query["code"] ?: return null
-        if (state.isEmpty() || query["state"] != state) return null
-        return token(mapOf("grant_type" to "authorization_code", "code" to code, "code_verifier" to verifier, "redirect_uri" to REDIRECT))
+        if (verifier.isEmpty()) return null
+        return token(mapOf("grant_type" to "authorization_code", "code" to code, "code_verifier" to verifier))
     }
 
     fun renew(old: MalLogin): MalLogin = token(mapOf("grant_type" to "refresh_token", "refresh_token" to old.refresh))
@@ -76,6 +79,6 @@ class MyAnimeList(private val client: String, private val site: String = "https:
 
     companion object {
         const val REDIRECT = "betterstreaming://mal"
-        fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(64).also(SecureRandom()::nextBytes))
+        fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(50).also(SecureRandom()::nextBytes))
     }
 }

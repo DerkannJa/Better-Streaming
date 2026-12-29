@@ -41,15 +41,15 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
 
     /** Gibt die Seite zum Anmelden zurück. */
     fun begin(client: String): String {
-        val verifier = MyAnimeList.secret(); val state = MyAnimeList.secret().take(24)
-        prefs.edit().putString("client", client.trim()).putString("verifier", verifier).putString("state", state).apply()
-        return make(client.trim()).page(verifier, state)
+        val verifier = MyAnimeList.secret()
+        prefs.edit().putString("client", client.trim()).putString("verifier", verifier).apply()
+        return make(client.trim()).page(verifier)
     }
 
     fun finish(answer: String) = work("Anmeldung bei MyAnimeList fehlgeschlagen") {
-        val state = prefs.getString("state", "").orEmpty(); val verifier = prefs.getString("verifier", "").orEmpty()
-        prefs.edit().remove("state").remove("verifier").apply()
-        save(make(client).login(answer, verifier, state) ?: throw LoungeException("abgelehnt"))
+        val verifier = prefs.getString("verifier", "").orEmpty()
+        prefs.edit().remove("verifier").apply()
+        save(make(client).login(answer, verifier) ?: throw LoungeException("abgelehnt"))
         live.update { it.copy(connected = true, list = make(client).watching(login())) }
     }
 

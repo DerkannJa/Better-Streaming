@@ -521,10 +521,10 @@ class CoreTest {
             })
         }
         val url = "http://127.0.0.1:${server.address.port}"; val mal = MyAnimeList("ID", url, url)
-        val verifier = MyAnimeList.secret(); assertTrue(verifier.length in 43..128); assertTrue("code_challenge=$verifier" in mal.page(verifier, "S"))
-        assertNull(mal.login("betterstreaming://mal?code=C&state=fremd", verifier, "S")); assertNull(mal.login("betterstreaming://mal?error=access_denied&state=S", verifier, "S"))
+        val verifier = MyAnimeList.secret(); assertTrue(verifier.length in 43..128); assertTrue(mal.page(verifier) == "$url/v1/oauth2/authorize?client_id=ID&code_challenge=$verifier&response_type=code")
+        assertNull(mal.login("betterstreaming://mal?code=C", "")); assertNull(mal.login("betterstreaming://mal?error=access_denied", verifier))
         assertEquals(0, seen.size)
-        val login = mal.login("betterstreaming://mal?code=C&state=S", verifier, "S")!!
+        val login = mal.login("betterstreaming://mal?code=C", verifier)!!
         assertTrue("code=C" in seen.last() && "code_verifier=$verifier" in seen.last())
         val anime = mal.watching(login).single(); assertEquals(Anime(5, "Frieren", null, 27, 28, "watching"), anime)
         assertEquals("completed", mal.watched(login, anime, 40).status)

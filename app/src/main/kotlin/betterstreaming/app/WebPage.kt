@@ -3,6 +3,7 @@ package betterstreaming.app
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.*
 import androidx.activity.compose.BackHandler
@@ -18,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -60,6 +62,15 @@ internal class Finds(private val parts: (WebVideo) -> List<String>) {
     }
 }
 
+/** Erkennt Seiten, die „Zurück“ durch eine Weiterleitung sofort wieder aufheben. */
+internal class BackGuard {
+    private var from: String? = null
+    private var at = 0L
+
+    /** True, wenn man kurz nach dem letzten „Zurück“ wieder auf derselben Seite steht. */
+    fun stuck(url: String?, now: Long): Boolean = (url != null && url == from && now - at < 4_000).also { from = if (it) null else url; at = now }
+}
+
 /** Meldet Videos aus der Seite und ihren Rahmen. Was ohne Tipp losläuft, wird angehalten. */
 private const val FIND_VIDEOS = """
 (() => {
@@ -93,10 +104,10 @@ internal fun address(text: String): String {
 /** Geteilter Link; [id] unterscheidet zweimal dasselbe. */
 data class SharedPage(val url: String, val id: Long)
 
-/** Beliebige Webseiten, deren Videos an den Fernseher gehen. [shared] öffnet sich sofort und spielt dort von selbst. */
+/** Beliebige Webseiten, deren Videos an den Fernseher gehen. [shared] öffnet sich sofort und spielt dort von selbst. Jede Änderung von [home] führt zur Startseite. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCast, modifier: Modifier, onPick: () -> Unit, onYouTube: (YouTubeLink) -> Unit) {
+fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, cast: WebCast, modifier: Modifier, onPick: () -> Unit, onYouTube: (YouTubeLink) -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val ui by remote.ui.collectAsStateWithLifecycle()
@@ -111,6 +122,8 @@ fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCa
     var canGoBack by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<SharedPage?>(null) }
+    val guard = remember { BackGuard() }
+    val fresh = remember { booleanArrayOf(false) } // Die nächste Seite beginnt einen neuen Verlauf.
     val web = remember {
         WebView(context).apply {
             settings.javaScriptEnabled = true
@@ -144,13 +157,18 @@ fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCa
                     return null
                 }
 
-                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; text = url; loading = true; frames.clear(); finds.clear() }
+                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; text = if (url == "about:blank") "" else url; loading = true; frames.clear(); finds.clear() }
                 override fun onPageFinished(view: WebView, url: String) { loading = false }
-                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { page = url; text = url; canGoBack = view.canGoBack() }
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    if (url == "about:blank") return
+                    if (fresh[0]) { fresh[0] = false; view.clearHistory() }
+                    page = url; text = url; canGoBack = view.canGoBack()
+                }
             }
         }
     }
-    fun open(url: String) { opened = true; focus.clearFocus(); web.loadUrl(url) }
+    fun leave() { opened = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
+    fun open(url: String) { if (!opened) fresh[0] = true; opened = true; focus.clearFocus(); web.loadUrl(url) }
     fun send(video: WebVideo) {
         waiting = null; choosing = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage("pause") } }
@@ -158,7 +176,8 @@ fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCa
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
-    LaunchedEffect(shared) { if (shared != null) { waiting = shared; open(shared.url) } }
+    LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared; open(shared.url) } }
+    LaunchedEffect(home) { if (home > 0) leave() }
     LaunchedEffect(waiting, ui.selected.isEmpty()) { if (waiting != null && ui.selected.isEmpty()) onPick() }
     LaunchedEffect(waiting, videos.isNotEmpty(), ui.selected.isEmpty()) {
         if (waiting == null || ui.selected.isEmpty()) return@LaunchedEffect
@@ -166,10 +185,11 @@ fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCa
         delay(1_200) // Übersicht und einzelne Qualitäten kommen kurz nacheinander.
         finds.videos.value.lastOrNull()?.let(::send) // Das erste der Seite ist das geteilte, spätere sind Vorschläge.
     }
-    BackHandler(visible && opened) { if (canGoBack) web.goBack() else { opened = false; web.loadUrl("about:blank"); finds.clear(); text = "" } }
+    BackHandler(visible && opened) { if (canGoBack && !guard.stuck(web.url, SystemClock.elapsedRealtime())) web.goBack() else leave() }
     if (!visible) return
     Column(modifier) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = if (opened) 4.dp else 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (opened) IconButton(::leave) { Icon(Icons.Default.Home, "Seite schließen") }
             OutlinedTextField(
                 if (text == "about:blank") "" else text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Adresse oder Suche") },
                 trailingIcon = { if (text.isNotEmpty()) IconButton({ text = "" }) { Icon(Icons.Default.Clear, "Eingabe löschen") } },
@@ -179,7 +199,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, remote: TvRemote, cast: WebCa
         }
         if (loading && opened) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (opened) AndroidView({ (web.parent as? ViewGroup)?.removeView(web); web }, Modifier.fillMaxSize()) else Start(::open)
+            if (opened) AndroidView({ (web.parent as? ViewGroup)?.removeView(web); web }, Modifier.fillMaxSize().clipToBounds()) else Start(::open)
         }
         if (opened && videos.isNotEmpty()) Button({ if (videos.size == 1) send(videos.first()) else choosing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp)) {
             Icon(Icons.Default.Cast, null)
