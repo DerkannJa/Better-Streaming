@@ -22,12 +22,12 @@ Ziele: Fire TV, Chromecast und LG.
 - Fernbedienung für den Fire TV per ADB, Widget und zwei Schnellkacheln.
 - Am Gerät noch ungeprüft: LG-Start, Fire-TV-Fernbedienung, Sperrbildschirm, Widget, Kacheln, Tempo, Untertitel, Warteschlange ändern, Sponsorblöcke.
 - Konto am Chromecast: Ein Chromecast hat kein eigenes YouTube-Konto. Für ihn schickt die App die Anmeldung aus ihrer YouTube-Seite mit, nur an www.youtube.com, damit Premium gilt. Fire TV und Smart-TVs nutzen das dort angemeldete Konto. Bestätigt YouTube das Konto nicht, startet dort nichts; einen Rückfall ohne Konto gibt es bewusst nicht.
-- Praxistest bestanden: Fire TV Stick (nach einmaliger Kopplung per TV-Code), Chromecast, Multishare. Mehrere Videos am Chromecast mit Premium-Konto liefen ohne Werbung. Fire TV per ADB (29.12.2026): alle Dienste öffnen; Netflix startet aus „Weiterschauen“ die richtige Folge, Titel aus der Suche öffnen bei Netflix und Disney+. Offen: Crunchyroll-Titel, Rückfrage beim Update.
+- Praxistest bestanden: Fire TV Stick (nach einmaliger Kopplung per TV-Code), Chromecast, Multishare. Mehrere Videos am Chromecast mit Premium-Konto liefen ohne Werbung. Fire TV per ADB (29.12.2026): alle Dienste öffnen; Netflix startet aus „Weiterschauen“ die richtige Folge, Titel aus der Suche öffnen bei Netflix und Disney+. Crunchyroll startet Folgen aus „Weiterschauen“. Offen: Rückfrage beim Update; ob Crunchyroll bei pausierter Folge jetzt immer wechselt; ob Serien aus der Suche an der eigenen Stelle weitergehen.
 - Selbst-Update: Jeder Push auf `main` mit Codeänderung wird geprüft, signiert und als Release veröffentlicht. Die App sucht beim Öffnen, beim Runterziehen, alle sechs Stunden und beim Verlassen. Sie fragt, ob sie sofort aktualisieren soll; sonst installiert sie, sobald sie nicht mehr offen ist. Von Hand: Cast-Symbol, „Nach Updates suchen“. Verlangt Android eine Bestätigung, kommt eine Meldung.
 
 ## Als Nächstes: andere Dienste an die Geräte schicken
 Reihenfolge: Crunchyroll, Netflix, danach Disney+, Twitch, MagentaTV.
-1. Fire TV: Crunchyroll prüfen. Die TV-App kennt keine Webadressen, nur `crunchyroll://episode/ID` und `crunchyroll://series/ID`; nach der Profilwahl schickt die App den Link noch einmal.
+1. Fire TV, Crunchyroll: Die TV-App kennt keine Webadressen, nur `crunchyroll://episode/ID` und `crunchyroll://series/ID`; nach der Profilwahl schickt die App den Link noch einmal.
 2. Fire TV: prüfen, ob die TV-App Folge, Position und Pause meldet (`dumpsys media_session`). Davon hängen Steuerung und Multishare ab.
 3. Auswahl am Handy: Webseite des Dienstes in der App mit eigener Anmeldung und „Weiterschauen“; ein Tipp auf die Folge schickt sie ans Gerät.
 4. Chromecast: je Dienst klären, ob sich eine Folge von außen starten lässt. Jeder Dienst hat dort einen eigenen Empfänger mit eigener Anmeldung; der YouTube-Weg ist nicht übertragbar.

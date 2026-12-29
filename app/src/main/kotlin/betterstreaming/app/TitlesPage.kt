@@ -49,7 +49,7 @@ class TitlesMemory {
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, series: CrunchySeries? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
@@ -91,8 +91,14 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     var details by memory::details
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.let { fresh = it.getOrDefault(fresh.orEmpty()) } }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.let { popular = it.getOrDefault(popular.orEmpty()) } }
+    fun start(service: Service, url: String) = remote.open(service, url, find = { if (service == Service.CRUNCHYROLL && series != null) series.find(it, resume?.ui?.value?.items?.get(service).orEmpty()) else it })
+    // Vorab nachschlagen, damit der Tipp danach nicht warten muss.
+    LaunchedEffect(titles, details) {
+        val urls = (titles + listOfNotNull(details)).mapNotNull { it.offers[Service.CRUNCHYROLL] }
+        if (series != null && urls.isNotEmpty()) { delay(800); withContext(Dispatchers.IO) { series.prepare(urls) } }
+    }
     details?.let { title ->
-        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, onImdb, { s, u -> remote.open(s, u); details = null }) { details = null }
+        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, onImdb, { s, u -> start(s, u); details = null }) { details = null }
     }
     LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
         // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
@@ -112,7 +118,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             Fold("merken", "Für später (${remembered.size})", if (news > 0) "$news jetzt bei deinen Diensten" else null) {
                 Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
                 remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
-                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> remote.open(s, u) } }
+                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> start(s, u) } }
                 }
             }
         }
@@ -128,7 +134,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         // Läuft von selbst, deshalb ganz unten.
         if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
         items(titles, { "titel" + it.id }) { title ->
-            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> remote.open(s, u) }
+            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> start(s, u) }
         }
         if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
     }

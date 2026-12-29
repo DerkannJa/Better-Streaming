@@ -514,7 +514,7 @@ class StartTest {
         assertNull(CrunchyPage.parse("{}")); assertTrue(runCatching { CrunchyPage.parse("""{"error":"Antwort 401"}""") }.isFailure)
         val h = CrunchyPage.parse("""{"profile":"P","rows":[{"season":"G1","series":"Alpha","episode":3}],"starts":{"G1":1,"a/b":2}}""")!!
         assertEquals("Alpha, Folge 3", h.latest); assertEquals(mapOf("G1" to 1), h.starts)
-        assertTrue("new Set([\"G1\"]), since = ''," in CrunchyPage.script(setOf("G1", "\"]);x"), "';x"))
+        assertTrue("new Set([\"G1\"]), lookup = [], since = ''," in CrunchyPage.script(setOf("G1", "\"]);x"), "';x"))
         assertTrue("since = '2026-12-01T00:00:00Z'," in CrunchyPage.script(emptySet(), "2026-12-01T00:00:00Z")); assertTrue("since = '9999-12-31'," in CrunchyPage.script(emptySet(), CrunchyPage.LATEST))
         assertEquals(300, CrunchyPage.alive("""{"alive":300}""")); assertNull(CrunchyPage.alive("""{"profile":"P"}"""))
     }
@@ -880,5 +880,19 @@ class StartTest {
         val far = dadb.AdbConnectException("Failed to connect to x", java.net.SocketTimeoutException()); assertTrue("selben WLAN" in FireAccess.explain("TV", far))
         assertEquals("Netflix fehlt", FireAccess.explain("TV", IllegalStateException("Netflix fehlt")))
         open.forEach { it.close() }; dir.deleteRecursively()
+    }
+
+    @Test fun `Crunchyroll-Serie aus der Suche geht dort weiter, wo man war`() {
+        app.getSharedPreferences("crunchyseries", Context.MODE_PRIVATE).edit().clear().commit()
+        var asked = 0; var answer: (Set<String>) -> Map<String, String> = { error("offline") }
+        val series = CrunchySeries(app) { asked++; answer(it) }
+        val begun = listOf(betterstreaming.core.Resume(Service.CRUNCHYROLL, "Alpha", "Folge 5", null, 0.2f, "https://www.crunchyroll.com/watch/G5", "https://www.crunchyroll.com/series/SA"))
+        val first = "https://www.crunchyroll.com/watch/G1/der-anfang"; val other = "https://www.crunchyroll.com/watch/H1"
+        assertEquals(first, series.find(first, begun)) // Ohne Antwort wie bisher.
+        answer = { mapOf("G1" to "SA", "H1" to "SB", "X" to "böse/../") }; series.prepare(listOf(first, other)); assertEquals(2, asked)
+        assertEquals("https://www.crunchyroll.com/watch/G5", series.find(first, begun)); assertEquals("https://www.crunchyroll.com/series/SB", series.find(other, begun))
+        assertEquals("https://www.crunchyroll.com/series/SC", series.find("https://www.crunchyroll.com/series/SC", begun))
+        assertEquals("gemerkt, nicht neu gefragt", 2, asked)
+        assertTrue(CrunchyPage.script(emptySet(), CrunchyPage.LATEST, setOf("G1", "';x")).let { "lookup = [\"G1\"]" in it })
     }
 }

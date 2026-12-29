@@ -444,6 +444,32 @@ internal object CrunchyPage {
         } finally { count.value = 0; main.post { web?.destroy() } }
     }
 
+    /** Zu Folgen die Kennung ihrer Serie. Blockiert, nicht auf dem Hauptthread aufrufen. */
+    fun series(context: Context, ids: Set<String>): Map<String, String> {
+        check(available) { "Bitte „Android System WebView“ aktualisieren" }
+        val answer = CompletableFuture<Map<String, String>>()
+        val main = Handler(Looper.getMainLooper())
+        var web: WebView? = null
+        main.post {
+            try {
+                web = create(context, false).apply {
+                    measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+                    layout(0, 0, 1080, 1920)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    WebViewCompat.addWebMessageListener(this, "crunchy", ORIGIN) { _, message, _, frame, _ ->
+                        if (frame) runCatching { JSONObject(message.data.orEmpty()).optJSONObject("series") }.getOrNull()?.let { o -> answer.complete(o.keys().asSequence().associateWith(o::getString)) }
+                    }
+                    WebViewCompat.addDocumentStartJavaScript(this, script(emptySet(), LATEST, ids), ORIGIN)
+                    webViewClient = CrunchyClient()
+                    loadUrl(URL)
+                }
+            } catch (e: Exception) { answer.completeExceptionally(e) }
+        }
+        try { return answer.get(20, TimeUnit.SECONDS) } finally { main.post { web?.destroy() } }
+    }
+
     private const val EXTRA = "weiterer-account"
     val separate get() = available && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
@@ -468,13 +494,13 @@ internal object CrunchyPage {
         flush()
     }
 
-    internal fun script(known: Set<String>, since: String) = SCRIPT.replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("SINCE", since.takeIf(CrunchySync.DATE::matches).orEmpty())
+    internal fun script(known: Set<String>, since: String, lookup: Set<String> = emptySet()) = SCRIPT.replace("LOOKUP", JSONArray(lookup.filter(CrunchyMatch.ID::matches)).toString()).replace("KNOWN", JSONArray(known.filter(CrunchyMatch.ID::matches)).toString()).replace("SINCE", since.takeIf(CrunchySync.DATE::matches).orEmpty())
 
     /** Hört mit, wenn sich die Seite selbst einen Schlüssel holt, und fragt damit den eigenen Verlauf ab. */
     private const val SCRIPT = """
 (() => {
   if (window.top !== window) return;
-  const known = new Set(KNOWN), since = 'SINCE', wait = ms => new Promise(f => setTimeout(f, ms));
+  const known = new Set(KNOWN), lookup = LOOKUP, since = 'SINCE', wait = ms => new Promise(f => setTimeout(f, ms));
   let access = '';
   let current = '';
   // Zwischenfolgen wie 24.9 tragen eine ganze Nummer, zählen aber nicht mit.
@@ -483,6 +509,19 @@ internal object CrunchyPage {
   const plain = window.fetch.bind(window);
   const run = async token => {
     if (!token || !token.access_token) return;
+    // Nur nachschlagen: geht auch ohne Anmeldung, der Verlauf bleibt außen vor.
+    if (lookup.length) {
+      try {
+        const series = {};
+        for (let i = 0; i < lookup.length; i += 20) {
+          const r = await plain('/content/v2/cms/objects/' + lookup.slice(i, i + 20).join(',') + '?locale=en-US', { headers: { Authorization: 'Bearer ' + token.access_token } });
+          if (!r.ok) throw new Error('Antwort ' + r.status);
+          for (const x of (await r.json()).data || []) if (x && x.id && x.episode_metadata && x.episode_metadata.series_id) series[x.id] = x.episode_metadata.series_id;
+        }
+        tell({ series });
+      } catch (e) {}
+      return;
+    }
     const profile = token.profile_id || token.account_id;
     if (!token.account_id) { if (!current) tell({}); return; }
     if (profile === current) { access = token.access_token; return; }

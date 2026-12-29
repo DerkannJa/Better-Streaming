@@ -210,10 +210,10 @@ class CoreTest {
     }
 
     @Test fun `Crunchyroll am Fire TV`() {
-        val ran = mutableListOf<String>(); var answer = "Starting: Intent"; val screens = ArrayDeque<String>()
+        val ran = mutableListOf<String>(); var answer = "Starting: Intent"; val screens = ArrayDeque<String>(); var players = ""
         val tv = TvApps { c ->
             ran += c
-            when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.startsWith("am") -> answer; c.startsWith("dumpsys") -> "  mResumedActivity: ActivityRecord{1f u0 ${screens.removeFirst()} t9}"; else -> "Events injected: 1" }
+            when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.startsWith("am") -> answer; c.endsWith("'ActivityRecord'") -> players; c.startsWith("dumpsys") -> "  mResumedActivity: ActivityRecord{1f u0 ${screens.removeFirst()} t9}"; else -> "Events injected: 1" }
         }
         fun links() = ran.filter { it.startsWith("am") }.map { it.substringAfter("-d '").substringBefore("'") + if ("clear-task" in it) " neu" else "" }
         val episode = "https://www.crunchyroll.com/watch/GYK5PJV7R/enter-naruto-uzumaki"
@@ -224,7 +224,7 @@ class CoreTest {
         ran.clear(); answer = "Error: unable to resolve Intent"; assertEquals(TvApps.Result.APP_ONLY, tv.open(Service.CRUNCHYROLL, episode)); answer = "Starting: Intent"
 
         val cr = "com.crunchyroll.crunchyroid/"; var waits = 0
-        fun settle(vararg s: String, wanted: () -> Boolean = { true }): String? { ran.clear(); waits = 0; screens.clear(); screens += s; return tv.settle(episode, wanted, { waits++ }) {} }
+        fun settle(vararg s: String, wanted: () -> Boolean = { true }): String? { ran.clear(); waits = 0; screens.clear(); screens += s; return tv.settle(episode, emptySet(), wanted, { waits++ }) {} }
         // Geht gleich auf: nichts nachschicken, nichts melden.
         assertNull(settle("$cr.startup.ui.StartupActivity", "$cr.player.ui.PlayerActivity")); assertEquals(0, links().size + waits)
         // Profilwahl: warten, danach von der Startseite aus noch einmal.
@@ -235,6 +235,15 @@ class CoreTest {
         // Wer am Fernseher weggeht oder etwas anderes öffnet, wird nicht zurückgeholt.
         assertNull(settle("$cr.main.ui.MainActivity", "com.netflix.ninja/.MainActivity")); assertTrue(links().isEmpty())
         assertNull(settle("$cr.main.ui.MainActivity") { false }); assertTrue(links().isEmpty())
+
+        // Eine pausierte Folge ist offen: frisch starten. Läuft trotzdem die alte weiter (gleiche Kennung 1f), noch einmal.
+        ran.clear(); players = "  * Hist #1: ActivityRecord{1f u0 $cr.player.ui.PlayerActivity t9}"; tv.open(Service.CRUNCHYROLL, episode)
+        assertEquals(listOf("crunchyroll://episode/GYK5PJV7R neu"), links()); assertEquals(setOf("1f"), tv.stale)
+        ran.clear(); screens.clear(); screens += List(2) { "$cr.player.ui.PlayerActivity" }; var round = 0
+        val moving = TvApps { c -> ran += c; when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.endsWith("'ActivityRecord'") -> players; c.startsWith("dumpsys") -> "mResumedActivity: ActivityRecord{${if (round++ == 0) "1f" else "2a"} u0 $cr.player.ui.PlayerActivity t9}"; else -> "Starting: Intent" } }
+        assertNull(moving.settle(episode, setOf("1f"), { true }, {}) {}); assertEquals(listOf("crunchyroll://episode/GYK5PJV7R neu"), links())
+        ran.clear(); screens.clear(); screens += List(45) { "$cr.player.ui.PlayerActivity" }
+        assertEquals("alte Folge", tv.settle(episode, setOf("1f"), { true }, {}) {}); assertEquals(4, links().size)
     }
 
     @Test fun `Dienste am Fire TV`() {
