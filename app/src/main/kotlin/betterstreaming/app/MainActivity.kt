@@ -15,6 +15,7 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -146,15 +146,21 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val browser = LocalUriHandler.current
+    val context = LocalContext.current
     var search by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf<YouTubeLink?>(null) }
     LaunchedEffect(Unit) {
         remote.ui.map { it.notice }.distinctUntilChanged().filterNotNull().collect { note ->
             remote.noticeShown()
-            // Am Handy öffnet sich etwas nur auf ausdrücklichen Tipp.
-            val answer = snackbar.showSnackbar(note.text, note.phoneUrl?.let { "Am Handy" }, duration = if (note.phoneUrl != null) SnackbarDuration.Long else SnackbarDuration.Short)
-            if (answer == SnackbarResult.ActionPerformed) note.phoneUrl?.let { runCatching { browser.openUri(it) } }
+            val phone = note.phone
+            if (phone != null && note.direct) {
+                Toast.makeText(context.applicationContext, note.text, Toast.LENGTH_LONG).show()
+                PhoneApps.open(context, phone)
+                return@collect
+            }
+            // Am Handy spielt nur auf ausdrücklichen Tipp etwas ab.
+            val answer = snackbar.showSnackbar(note.text, phone?.let { "App am Handy" }, duration = if (phone != null) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (answer == SnackbarResult.ActionPerformed && phone != null) PhoneApps.open(context, phone)
         }
     }
     LaunchedEffect(waiting, picking) {
@@ -196,7 +202,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
                 if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }, ::back) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }, titles, onRead) {
+                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, app.resume, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }, titles, onRead) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }

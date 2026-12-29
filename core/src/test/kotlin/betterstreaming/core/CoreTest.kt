@@ -679,4 +679,28 @@ class CoreTest {
         assertEquals("2024-06-01" to null, begun(row(703, "2024-06-03T12:00:00Z"), row(702, "2024-06-02T12:00:00Z"), row(701, "2024-06-01T12:00:00Z")))
         assertEquals("2019-01-10" to null, begun(row(700, "2021-09-09T12:00:00Z"), row(2, "2019-01-11T12:00:00Z"), row(1, "2019-01-10T12:00:00Z")))
     }
+
+    @Test fun `App am Handy ist die echte, kein Spiel des Anbieters`() {
+        val phone = mapOf("com.netflix.NGP.Dash" to "Dash", "com.netflix.mediaclient" to "Netflix", "com.crunchyroll.gv.game" to "Spiel", "com.crunchyroll.crunchyroid" to "Crunchyroll", "com.disney.disneyplus" to "Disney+", "com.x" to "Twitch")
+        assertEquals(listOf("com.crunchyroll.crunchyroid", "com.netflix.mediaclient", "com.disney.disneyplus", null, null), Service.entries.map { it.phoneApp(phone) })
+        assertNull(Service.NETFLIX.phoneApp(phone - "com.netflix.mediaclient")); assertNull(Service.CRUNCHYROLL.phoneApp(phone - "com.crunchyroll.crunchyroid"))
+    }
+
+    @Test fun `Weiterschauen von Crunchyroll`() {
+        val rows = org.json.JSONArray("""[{"id":"G1","series":"Alpha","seriesId":"S1","episode":"5","title":"Der Turm","image":"https://b/x.png","at":300,"of":1200,"done":false},
+            {"id":"G2","series":"Beta","seriesId":"S2","episode":"1","title":"Anfang","image":"http://b/x.png","at":0,"of":1200,"done":false},
+            {"id":"G3","series":"Fertig","seriesId":"S3","episode":"12","title":"Ende","at":1200,"of":1200,"done":true},{"id":"../x","series":"Böse"}]""")
+        val (a, b) = Resume.crunchyroll(rows).also { assertEquals(2, it.size) }
+        assertEquals(Resume(Service.CRUNCHYROLL, "Alpha", "Folge 5: Der Turm", "https://b/x.png", 0.25f, "https://www.crunchyroll.com/watch/G1", "https://www.crunchyroll.com/series/S1"), a)
+        assertNull(b.image); assertNull(b.progress)
+    }
+
+    @Test fun `Weiterschauen von Netflix`() {
+        val rows = org.json.JSONArray("""[{"id":"11","series":"1","seriesTitle":"Dark","season":"Staffel 1","episode":"Lügen","at":600,"of":3000},{"id":"10","series":"1","seriesTitle":"Dark","at":3000,"of":3000},
+            {"id":"21","series":"2","seriesTitle":"Wednesday","season":"Staffel 2","episode":"Drei","at":2950,"of":3000},{"id":"30","series":"","title":"Film fertig","at":5900,"of":6000},{"id":"31","series":"","title":"Film offen","at":600,"of":6000}]""")
+        val all = Resume.netflix(rows, org.json.JSONObject("""{"1":"https://b/1.jpg"}"""))
+        assertEquals(listOf("Dark", "Wednesday", "Film offen"), all.map { it.title })
+        assertEquals(listOf("watch/11", "watch/2", "watch/31"), all.map { it.url.removePrefix("https://www.netflix.com/") }); assertEquals(listOf("title/1", "title/2", "title/31"), all.map { it.page.removePrefix("https://www.netflix.com/") })
+        assertEquals("Staffel 1: Lügen", all[0].line); assertEquals("Nächste Folge nach Staffel 2: Drei", all[1].line); assertNull(all[1].progress); assertEquals("https://b/1.jpg", all[0].image)
+    }
 }

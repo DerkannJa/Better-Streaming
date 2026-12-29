@@ -8,6 +8,13 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Damit die App Netflix, Crunchyroll usw. am Handy findet und statt der Webseite öffnet. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <!-- Klartext-HTTP: Fernseher im WLAN bieten DIAL nur ohne TLS an. YouTube läuft über https. -->
     <application
         android:name=".StreamingApp"

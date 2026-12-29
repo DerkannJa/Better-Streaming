@@ -31,6 +31,7 @@ class StreamingApp : Application() {
     val webCast by lazy { WebCast(this, remote) }
     val anime by lazy { AnimeList(this) }
     val crunchy by lazy { CrunchySync(this, anime) }
+    val resume by lazy { ResumeList(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -82,8 +83,8 @@ fun RemoteUi.withoutDoubles(): RemoteUi {
 
 enum class PlayMode { NOW, NEXT, LAST }
 
-/** Hinweis für den Nutzer; [phoneUrl] bietet an, stattdessen am Handy zu öffnen. */
-data class Notice(val text: String, val phoneUrl: String? = null)
+/** Hinweis für den Nutzer; [phone] bietet an, stattdessen die App am Handy zu öffnen. [direct]: ohne Rückfrage, weil es nur dort weitergeht. */
+data class Notice(val text: String, val phone: PhoneLink? = null, val direct: Boolean = false)
 
 /** Vorgemerktes oder zuletzt gesehenes Video. */
 data class Video(val id: String, val position: Double = 0.0)
@@ -167,7 +168,7 @@ class TvRemote(private val app: Context) {
     private fun active() = state.value.selected.mapNotNull { links[it.key] }
 
     fun noticeShown() = state.update { it.copy(notice = null) }
-    private fun notify(text: String, phoneUrl: String? = null) = state.update { it.copy(notice = Notice(text, phoneUrl)) }
+    private fun notify(text: String, phone: PhoneLink? = null, direct: Boolean = false) = state.update { it.copy(notice = Notice(text, phone, direct)) }
 
     /** Führt [step] auf allen gewählten Geräten gleichzeitig aus und meldet jedes, bei dem es scheitert. */
     private fun onAll(success: String? = null, done: () -> Unit = {}, step: TvLink.((Exception?) -> Unit) -> Unit) {
@@ -359,10 +360,16 @@ class TvRemote(private val app: Context) {
 
     // --- Andere Dienste am Fire TV ---
 
-    fun open(service: Service, url: String?, done: () -> Unit = {}) {
-        val phone = url ?: service.home
+    /** [page]: was am Handy aufgeht, falls es am Fernseher nicht geht; dort soll nichts von selbst abspielen. */
+    fun open(service: Service, url: String?, page: String? = url, done: () -> Unit = {}) {
+        val phone = PhoneLink(service, page)
         val targets = state.value.selected
-        if (targets.isEmpty()) { notify("Kein Fernseher ausgewählt"); return done() }
+        if (targets.isEmpty()) { notify("Kein Fernseher ausgewählt", phone); return done() }
+        // Chromecast und Co. nehmen einen Dienst nur von dessen eigener App an.
+        if (targets.none { it.type == "LG-Fernseher" || it.kind == Tv.Kind.DIAL && it.type == "Fire TV" }) {
+            notify("${service.label}: in der App über das Cast-Symbol mit ${targets.joinToString(" und ") { it.title }} verbinden", phone, direct = !phone.plays)
+            return done()
+        }
         state.update { it.copy(opening = true) }
         val open = AtomicInteger(targets.size)
         val answers = ConcurrentLinkedQueue<String>()

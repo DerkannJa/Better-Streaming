@@ -49,7 +49,7 @@ class TitlesMemory {
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
@@ -105,6 +105,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         status?.let { item("status") { Text(it) } }
+        if (text.isBlank() && resume != null) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
         if (text.isBlank()) item("vorschlag") { Suggest { details = it } }
         if (text.isBlank() && remembered.isNotEmpty()) item("merken") {
             val news = remembered.count { it.arrived }

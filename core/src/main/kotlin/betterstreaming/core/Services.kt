@@ -14,6 +14,10 @@ enum class Service(val label: String, val home: String, internal val catalog: Se
     TWITCH("Twitch", "https://www.twitch.tv/", setOf("twitch"), listOf("twitch"), listOf("twitch.tv")),
     MAGENTA("MagentaTV", "https://web.magentatv.de/", setOf("entertaintv", "magentatvplus"), listOf("magentatv", "magenta"), listOf("magentatv.de", "magenta.tv"));
 
+    /** Die App des Dienstes am Handy. [installed]: Kennung und Name aller startbaren Apps. Spiele der Anbieter zählen nicht. */
+    fun phoneApp(installed: Map<String, String>): String? = installed.entries.firstOrNull { (id, name) -> name.trim().equals(label, ignoreCase = true) && packages.any { it.substringBefore('.') in id } }?.key
+        ?: packages.firstNotNullOfOrNull { part -> installed.keys.firstOrNull { part in it && ".ngp." !in it.lowercase() && ".gv." !in it } }
+
     companion object {
         private val LINK = Regex("""https://[^\s<>"]+""")
 
@@ -240,6 +244,11 @@ class TvApps(private val shell: (String) -> String) {
             val extra = if (service == Service.NETFLIX) " -e source 30" else ""
             val answer = shell("am start -a android.intent.action.VIEW -d '$url'$extra -p $app")
             if ("Error" !in answer && "Exception" !in answer) return Result.TITLE
+            // Manche Fassungen nehmen den Link nur an, wenn man ihre Startseite direkt nennt.
+            if (service == Service.NETFLIX && app == "com.netflix.ninja") {
+                val again = shell("am start -a android.intent.action.VIEW -d '$url'$extra -n $app/.MainActivity")
+                if ("Error" !in again && "Exception" !in again) return Result.TITLE
+            }
         }
         if (start(app)) return Result.APP_ONLY
         throw LoungeException("${service.label} lässt sich am Fernseher nicht starten")

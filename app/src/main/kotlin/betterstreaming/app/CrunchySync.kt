@@ -29,8 +29,8 @@ import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Verlauf eines Profils. [latest]: zuletzt Gesehenes, damit man das Profil wiedererkennt. */
-data class CrunchyHistory(val profile: String, val rows: JSONArray, val starts: Map<String, Int>) {
+/** Verlauf eines Profils. [next]: zum Weiterschauen, null wenn nicht lesbar. [latest]: zuletzt Gesehenes, damit man das Profil wiedererkennt. */
+data class CrunchyHistory(val profile: String, val rows: JSONArray, val starts: Map<String, Int>, val next: JSONArray? = null) {
     val latest get() = rows.optJSONObject(0)?.let { "${it.optString("series")}, Folge ${it.optInt("episode")}" }
 }
 
@@ -399,7 +399,7 @@ internal object CrunchyPage {
         if (data.has("error")) throw LoungeException("Crunchyroll: ${data.getString("error").take(80)}")
         val profile = data.optString("profile").ifEmpty { return null }
         val starts = data.getJSONObject("starts")
-        return CrunchyHistory(profile, data.getJSONArray("rows"), starts.keys().asSequence().filter(CrunchyMatch.ID::matches).associateWith(starts::getInt))
+        return CrunchyHistory(profile, data.getJSONArray("rows"), starts.keys().asSequence().filter(CrunchyMatch.ID::matches).associateWith(starts::getInt), data.optJSONArray("next"))
     }
 
     /** Lädt die Seite unsichtbar. Blockiert, nicht auf dem Hauptthread aufrufen. */
@@ -506,7 +506,8 @@ internal object CrunchyPage {
         tell({ alive: items.size });
         path = typeof next === 'string' && next.startsWith('/content/') ? next : '';
       }
-      const seasons = [...new Set(rows.filter(r => r.watched && r.episode && !known.has(r.season)).map(r => r.season))];
+      const latest = since > '9';
+      const seasons = latest ? [] : [...new Set(rows.filter(r => r.watched && r.episode && !known.has(r.season)).map(r => r.season))];
       const work = async () => { for (let s; (s = seasons.pop());) {
         try {
           const numbers = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(s) + '/episodes?locale=en-US')).data || []).filter(whole).map(e => e.episode_number);
@@ -515,7 +516,15 @@ internal object CrunchyPage {
         tell({ alive: items.size });
       } };
       await Promise.all([work(), work(), work()]);
-      if (current === profile) tell({ profile, rows, starts });
+      let next = null;
+      if (latest) try {
+        next = ((await get('/content/v2/discover/' + encodeURIComponent(token.account_id) + '/history?n=20&locale=de-DE')).data || []).filter(x => x && x.panel).map(x => {
+          const p = x.panel, m = p.episode_metadata || p.movie_metadata || {}, images = ((p.images || {}).thumbnail || [])[0] || [];
+          return { id: p.id || '', series: m.series_title || m.movie_listing_title || '', seriesId: m.series_id || '', episode: m.episode || (m.episode_number == null ? '' : String(m.episode_number)), title: p.title || '',
+            image: (images.find(i => i.width >= 600) || images[0] || {}).source || '', at: x.playhead || 0, of: (m.duration_ms || 0) / 1000, done: !!x.fully_watched };
+        });
+      } catch (e) {}
+      if (current === profile) tell({ profile, rows, starts, next });
     } catch (e) { if (current === profile) { current = ''; tell({ error: String(e.message || e) }); } }
   };
   const ours = url => { try { const u = new URL(url, location.href); return u.hostname.endsWith('crunchyroll.com') && u.pathname === '/auth/v1/token'; } catch (e) { return false; } };

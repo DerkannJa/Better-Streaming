@@ -47,7 +47,7 @@ class StartTest {
     @Test fun `Multishare und Dienste sind erreichbar`() {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("App am Fernseher öffnen").performClick()
-            compose.onNodeWithText("Crunchyroll").assertIsDisplayed()
+            compose.onNodeWithTag("titel").performScrollToNode(hasText("Crunchyroll")); compose.onNodeWithText("Crunchyroll").assertExists()
             compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Multishare").performClick()
             compose.onNodeWithText("Dieses Handy").assertExists()
@@ -790,5 +790,48 @@ class StartTest {
         }
         list.rate(a, 9); until({ list.ui.value }) { list.ui.value.finished.single().score == 9 }; assertEquals("1 score=9", mal.sent.last())
         list.disconnect(); mal.server.close()
+    }
+
+    private fun install(id: String, name: String, vararg hosts: String) {
+        val packages = shadowOf(app.packageManager); val part = android.content.ComponentName(id, "$id.Start")
+        packages.addActivityIfNotPresent(part)
+        packages.addIntentFilterForActivity(part, android.content.IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        hosts.forEach { h -> packages.addIntentFilterForActivity(part, android.content.IntentFilter(Intent.ACTION_VIEW).apply { addCategory(Intent.CATEGORY_DEFAULT); addCategory(Intent.CATEGORY_BROWSABLE); addDataScheme("https"); addDataAuthority(h, null) }) }
+        @Suppress("DEPRECATION") packages.getInternalMutablePackageInfo(id).applicationInfo!!.nonLocalizedLabel = name
+    }
+
+    @Test fun `Am Handy oeffnet sich die App und nicht die Webseite`() {
+        install("com.netflix.mediaclient", "Netflix", "www.netflix.com"); val activity = shadowOf(app as android.app.Application)
+        assertTrue(PhoneApps.open(app, PhoneLink(Service.NETFLIX, "https://www.netflix.com/title/1")))
+        activity.nextStartedActivity.let { assertEquals("com.netflix.mediaclient", it.`package`); assertEquals("https://www.netflix.com/title/1", it.dataString) }
+        assertTrue(PhoneApps.open(app, PhoneLink(Service.NETFLIX)))
+        activity.nextStartedActivity.let { assertNull(it.data); assertEquals("com.netflix.mediaclient", it.component?.packageName ?: it.`package`) }
+        // Ohne App bleibt die Webseite.
+        PhoneApps.open(app, PhoneLink(Service.TWITCH)); assertEquals("https://www.twitch.tv/", activity.nextStartedActivity.dataString)
+    }
+
+    @Test fun `Nur Chromecast gewaehlt fuehrt direkt in die App, eine Folge erst nach Tipp`() {
+        val remote = TvRemote(app); remote.select(listOf(Tv("Schlafzimmer", Tv.Kind.CAST, "127.0.0.1:1")))
+        remote.open(Service.NETFLIX, null); remote.ui.value.notice!!.let { assertTrue(it.direct); assertEquals(PhoneLink(Service.NETFLIX), it.phone); assertTrue(it.text, "Cast-Symbol" in it.text && "Schlafzimmer" in it.text) }
+        remote.open(Service.CRUNCHYROLL, "https://www.crunchyroll.com/watch/G1", "https://www.crunchyroll.com/series/S1"); assertTrue(remote.ui.value.notice!!.direct); assertEquals("https://www.crunchyroll.com/series/S1", remote.ui.value.notice!!.phone!!.url)
+        remote.open(Service.CRUNCHYROLL, "https://www.crunchyroll.com/watch/G1"); assertFalse(remote.ui.value.notice!!.direct)
+    }
+
+    @Test fun `Weiterschauen zeigt beide Dienste und behaelt bei Fehlern die letzte Liste`() {
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").commit(); app.getSharedPreferences("resume", Context.MODE_PRIVATE).edit().clear().commit()
+        val rows = org.json.JSONArray("""[{"id":"G1","series":"Alpha","seriesId":"S1","episode":"5","title":"Turm","at":300,"of":1200}]"""); var fail: Exception? = null; var broken = false
+        fun list() = ResumeList(app, { fail?.let { throw it }; CrunchyHistory("P", org.json.JSONArray(), emptyMap(), rows.takeIf { !broken }) }) { fail?.let { throw it }; NetflixPage.parse("""{"rows":[{"id":"11","series":"1","seriesTitle":"Dark","episode":"Lügen","at":600,"of":3000}],"art":{}}""")!! }
+        val list = list(); list.connect(NetflixPage.parse("""{"rows":[],"art":{}}""")!!); list.refresh(); until({ list.ui.value }) { !list.ui.value.busy && list.ui.value.items[Service.NETFLIX]!!.isNotEmpty() }
+        var picked: betterstreaming.core.Resume? = null
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { androidx.compose.foundation.layout.Column { ResumeSection(list) { r -> picked = r } } } } }; compose.waitForIdle(); compose.onNodeWithText("2 angefangen").assertExists(); compose.onNodeWithText("Weiterschauen").performClick(); compose.waitForIdle()
+            compose.onNodeWithText("Dark").assertExists(); compose.onNodeWithText("Alpha").performClick(); compose.runOnIdle { assertEquals("https://www.crunchyroll.com/watch/G1", picked!!.url) }
+        }
+        broken = true; list.refresh(true); until({ list.ui.value }) { !list.ui.value.busy && Service.CRUNCHYROLL in list.ui.value.problem }; assertEquals("Alpha", list.ui.value.items[Service.CRUNCHYROLL]!!.single().title)
+        fail = NetflixLoginException(); list.refresh(true); until({ list.ui.value }) { !list.ui.value.busy && list.ui.value.signIn.size == 2 }
+        assertEquals("Dark", list.ui.value.items[Service.NETFLIX]!!.single().title); assertEquals("Alpha", list().ui.value.items[Service.CRUNCHYROLL]!!.single().title)
+        list.disconnectNetflix(); assertEquals(setOf(Service.CRUNCHYROLL), list.ui.value.linked)
+        assertNull(NetflixPage.parse("{}")); assertThrows(betterstreaming.core.LoungeException::class.java) { NetflixPage.parse("""{"error":"Antwort 404"}""") }
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().commit()
     }
 }
