@@ -209,6 +209,19 @@ class CoreTest {
         assertFailsWith<LoungeException> { TitleSearch().parseLookup("""{"data":null}""") }
     }
 
+    @Test fun `Bildschirmschoner wird vor dem Start beendet`() {
+        fun run(states: List<String>): List<String> {
+            val sent = mutableListOf<String>(); val left = states.toMutableList()
+            val apps = TvApps({}) { c -> sent += c; when { c.startsWith("pm") -> "package:com.netflix.ninja"; "mWakefulness" in c -> "mWakefulness=" + if (left.size > 1) left.removeAt(0) else left[0]; else -> "" } }
+            assertEquals(TvApps.Result.TITLE, apps.open(Service.NETFLIX, "https://www.netflix.com/watch/1")); return sent.filter { it.startsWith("input") || it.startsWith("am start") }.map { it.take(18) }
+        }
+        val start = "am start -a androi"
+        assertEquals(listOf("input keyevent 224", start), run(listOf("Awake")))
+        assertEquals(listOf("input keyevent 224", start), run(listOf("Dreaming", "Dreaming", "Awake")))
+        assertEquals(listOf("input keyevent 224", start), run(listOf("Asleep", "Awake")))
+        assertEquals(listOf("input keyevent 224", "input keyevent 3", start), run(listOf("Dreaming")))
+    }
+
     @Test fun `Player am Fire TV`() {
         val all = FireMedia.read(":org.videolan.vlc,3,61500,3600000,823;com.crunchyroll.crunchyroid,2,5000,-1,256;kaputt;")!!
         assertEquals(listOf(FireMedia("org.videolan.vlc", 3, 61.5, 3600.0, true), FireMedia("com.crunchyroll.crunchyroid", 2, 5.0, 0.0, false)), all); assertTrue(all[0].active); assertTrue(all[1].paused)
@@ -244,7 +257,7 @@ class CoreTest {
         val ran = mutableListOf<String>(); var answer = "Starting: Intent"; val screens = ArrayDeque<String>(); var players = ""
         val tv = TvApps { c ->
             ran += c
-            when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.startsWith("am") -> answer; c.endsWith("'ActivityRecord'") -> players; c.startsWith("dumpsys") -> "  mResumedActivity: ActivityRecord{1f u0 ${screens.removeFirst()} t9}"; else -> "Events injected: 1" }
+            when { c.startsWith("pm") -> "package:com.crunchyroll.crunchyroid"; c.startsWith("am") -> answer; "mWakefulness" in c -> "mWakefulness=Awake"; c.endsWith("'ActivityRecord'") -> players; c.startsWith("dumpsys") -> "  mResumedActivity: ActivityRecord{1f u0 ${screens.removeFirst()} t9}"; else -> "Events injected: 1" }
         }
         fun links() = ran.filter { it.startsWith("am") }.map { it.substringAfter("-d '").substringBefore("'") + if ("clear-task" in it) " neu" else "" }
         val episode = "https://www.crunchyroll.com/watch/GYK5PJV7R/enter-naruto-uzumaki"

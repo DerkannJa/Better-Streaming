@@ -194,6 +194,7 @@ class TvRemote(private val app: Context) {
 
     fun play(link: YouTubeLink, mode: PlayMode = PlayMode.NOW, done: () -> Unit = {}) {
         val names = state.value.names
+        if (mode == PlayMode.NOW) state.value.fireTvs.forEach(::wake)
         onAll(if (mode == PlayMode.NOW) "Spielt auf $names" else "In der Warteschlange auf $names", {
             // Geräte laden unterschiedlich schnell; danach einmal auf dieselbe Stelle bringen.
             link.videoId?.let { id ->
@@ -313,6 +314,9 @@ class TvRemote(private val app: Context) {
             notify(FireAccess.explain(tv.title, e))
         }
     }
+    /** Läuft die YouTube-App dort schon, startet das Video sonst unsichtbar hinter dem Bildschirmschoner. */
+    private fun wake(tv: Tv) { if (trusts(tv)) keys.execute { runCatching { line(tv).keys().press(FireKeys.Key.WAKE) }.onFailure { closeLine() } } }
+
     /** Solange eine Taste gehalten wird, fragt niemand den Stand ab; sonst käme das Loslassen zu spät an. */
     @Volatile internal var holding = false
         private set

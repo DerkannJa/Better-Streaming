@@ -219,14 +219,32 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
 }
 
 /** Startet Apps am Fire TV. [shell] führt einen Befehl dort aus und liefert dessen Ausgabe. */
-class TvApps(private val shell: (String) -> String) {
+class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> String) {
+    constructor(shell: (String) -> String) : this(Thread::sleep, shell)
+
     enum class Result { TITLE, APP_ONLY, NOT_INSTALLED }
+
+    /**
+     * Beendet Standby und Bildschirmschoner. Der bliebe sonst über allem liegen, was startet. Ist der Fire TV schon wach,
+     * passiert nichts.
+     */
+    fun wake() {
+        fun state() = shell("dumpsys power | grep mWakefulness=")
+        val before = state()
+        shell("input keyevent 224")
+        if ("mWakefulness=" !in before || "Awake" in before) return
+        repeat(6) { rest(400); if ("Awake" in state()) return rest(400) }
+        // Die Starttaste beendet auch Bildschirmschoner, die das Wecken nicht kümmert.
+        shell("input keyevent 3")
+        rest(1_000)
+    }
 
     private fun installed(options: String = "") =
         shell("pm list packages$options").lines().map { it.trim().removePrefix("package:") }.filter(PACKAGE::matches)
 
     /** Startet die YouTube-App des Fernsehers, notfalls SmartTube. False, wenn keine aktive App da ist. */
     fun startYouTube(): Boolean {
+        wake()
         val active = installed(" -e")
         val app = YOUTUBE.firstNotNullOfOrNull { part -> active.firstOrNull { part in it } } ?: return false
         return start(app)
@@ -239,6 +257,7 @@ class TvApps(private val shell: (String) -> String) {
     fun open(service: Service, url: String?): Result {
         val installed = installed()
         val app = service.packages.firstNotNullOfOrNull { part -> installed.firstOrNull { part in it } } ?: return Result.NOT_INSTALLED
+        wake()
         if (service == Service.CRUNCHYROLL) {
             if (url != null && crunchyroll(app, url)) return Result.TITLE
             if (start(app)) return Result.APP_ONLY
@@ -311,6 +330,7 @@ class TvApps(private val shell: (String) -> String) {
     fun video(url: String, type: String, at: Double = 0.0): String? {
         val app = PLAYERS.firstOrNull { it in installed(" -e") } ?: return null
         check(RELAY.matches(url) && TYPE.matches(type)) { "Ungültige Adresse" }
+        wake()
         close(app)
         val from = if (at > 0) " --ez from_start false --el position ${(at * 1000).toLong()}" else ""
         val answer = shell("am start -a android.intent.action.VIEW -d '$url' -t '$type' -p $app$from")
