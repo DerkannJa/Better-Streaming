@@ -434,7 +434,8 @@ class StartTest {
     @Test fun `MyAnimeList meldet sich in der App an`() {
         app.getSharedPreferences("mal", Context.MODE_PRIVATE).edit().putString("client", "0123456789abcdef").commit()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("MyAnimeList").performClick(); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList")); compose.onNodeWithText("MyAnimeList").performClick()
+            compose.onNodeWithTag("titel").performScrollToNode(hasText("Mit MyAnimeList verbinden")); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
             compose.onNodeWithText("Anmelden").performClick()
             compose.onNodeWithText("myanimelist.net").assertExists(); compose.onNodeWithContentDescription("Anmeldung abbrechen").performClick()
             compose.onNodeWithText("myanimelist.net").assertDoesNotExist()
@@ -645,6 +646,22 @@ class StartTest {
                 compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList"))
                 assertTrue(compose.onNodeWithText("MyAnimeList").fetchSemanticsNode().positionInRoot.y > compose.onNodeWithText("Disney+").fetchSemanticsNode().positionInRoot.y)
             }
+        }
+    }
+
+    @Test fun `Offenes Fenster bleibt, wenn sich die Liste darueber verschiebt`() {
+        val above = androidx.compose.runtime.mutableStateOf(1)
+        app.getSharedPreferences("sections", Context.MODE_PRIVATE).edit().putBoolean("anime", true).commit()
+        app.getSharedPreferences("mal", Context.MODE_PRIVATE).edit().putString("client", "0123456789abcdef").commit()
+        ActivityScenario.launch(ComponentActivity::class.java).use {
+            it.onActivity { a -> a.setContent { StreamingTheme { androidx.compose.foundation.lazy.LazyColumn {
+                items(above.value) { androidx.compose.material3.Button({}) { androidx.compose.material3.Text("oben") } }
+                item("anime") { AnimeSection((app as StreamingApp).anime) {} }
+            } } } }
+            compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
+            compose.runOnIdle { above.value = 40 }; compose.waitForIdle()
+            compose.onNodeWithText("Anmelden").performClick(); compose.waitForIdle()
+            compose.onNodeWithText("myanimelist.net").assertExists()
         }
     }
 }

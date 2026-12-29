@@ -75,16 +75,17 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             status = "Suche nicht erreichbar"
         }
     }
-    var fresh by remember { mutableStateOf(emptyList<Title>()) }
-    var popular by remember { mutableStateOf(emptyList<Title>()) }
+    var fresh by remember { mutableStateOf<List<Title>?>(null) }
+    var popular by remember { mutableStateOf<List<Title>?>(null) }
     var details by remember { mutableStateOf<Title?>(null) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.onSuccess { fresh = it } }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.onSuccess { popular = it } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.let { fresh = it.getOrDefault(emptyList()) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.let { popular = it.getOrDefault(emptyList()) } }
     details?.let { title ->
         TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, { s, u -> remote.open(s, u); details = null }) { details = null }
     }
     LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
-        item {
+        // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
+        item("suche") {
             Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
                 text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -92,9 +93,9 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                 castButton()
             }
         }
-        status?.let { item { Text(it) } }
-        if (text.isBlank()) item { Suggest { details = it } }
-        if (text.isBlank() && remembered.isNotEmpty()) item {
+        status?.let { item("status") { Text(it) } }
+        if (text.isBlank()) item("vorschlag") { Suggest { details = it } }
+        if (text.isBlank() && remembered.isNotEmpty()) item("merken") {
             val news = remembered.count { it.arrived }
             Fold("merken", "Für später (${remembered.size})", if (news > 0) "$news jetzt bei deinen Diensten" else null) {
                 Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
@@ -103,9 +104,9 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                 }
             }
         }
-        if (text.isBlank()) item { Shelf("neu", "Neu bei deinen Diensten", fresh) { details = it } }
-        if (text.isBlank()) item { Shelf("beliebt", "Beliebt bei deinen Diensten", popular) { details = it } }
-        if (text.isBlank()) item {
+        if (text.isBlank()) item("neu") { Shelf("neu", "Neu bei deinen Diensten", fresh) { details = it } }
+        if (text.isBlank()) item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", popular) { details = it } }
+        if (text.isBlank()) item("apps") {
             Fold("apps", "App am Fernseher öffnen") {
                 Service.entries.forEach { s ->
                     FilledTonalButton({ remote.open(s, null) }, Modifier.fillMaxWidth().height(56.dp)) { Text(s.label) }
@@ -113,11 +114,11 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         // Läuft von selbst, deshalb ganz unten.
-        if (text.isBlank() && anime != null) item { AnimeSection(anime, ::search) }
-        items(titles, { it.id }) { title ->
+        if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, ::search) }
+        items(titles, { "titel" + it.id }) { title ->
             TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer) { s, u -> remote.open(s, u) }
         }
-        if (titles.isNotEmpty()) item { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
+        if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
     }
 }
 

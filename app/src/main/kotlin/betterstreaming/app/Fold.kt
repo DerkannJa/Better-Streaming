@@ -17,12 +17,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+
+/** Hält einen Listeneintrag am Leben, solange er ein Fenster offen hat; sonst schlösse es sich, sobald er aus dem Bild rutscht. */
+@Composable
+internal fun Stay(on: Boolean) {
+    val place = LocalPinnableContainer.current
+    if (on) DisposableEffect(place) { val hold = place?.pin(); onDispose { hold?.release() } }
+}
 
 private const val TIME = 220
 

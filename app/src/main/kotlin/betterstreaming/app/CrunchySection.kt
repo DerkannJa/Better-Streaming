@@ -30,6 +30,7 @@ internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, accounts: @Composa
     var extra by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<Seen?>(null) }
     CrunchyStatus(ui, sync, { login = true }, { extra = true }, accounts) { assigning = it }
+    Stay(login || extra || assigning != null)
     if (extra) CrunchyLogin(true, { extra = false; sync.takeOver(it) }) { extra = false; CrunchyPage.forgetExtra() }
     if (login) CrunchyLogin(false, { login = false; sync.connect(it) }) { login = false }
     assigning?.let { CrunchyAssign(it, sync) { assigning = null } }

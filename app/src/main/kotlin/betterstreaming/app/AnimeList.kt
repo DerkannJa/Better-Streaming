@@ -110,6 +110,7 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
             CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
         }
     }
+    Stay(setup || adding || login != null)
     if (setup) MalSetup(anime, { login = it }) { setup = false }
     login?.let { url -> MalLoginPage(url, { login = null; anime.finish(it) }) { login = null } }
     if (adding) AddAnime(anime) { adding = false }

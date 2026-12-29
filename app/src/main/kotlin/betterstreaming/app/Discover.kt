@@ -36,10 +36,11 @@ internal fun facts(title: Title): String = listOfNotNull(
 ).joinToString(", ")
 
 @Composable
-internal fun Shelf(key: String, label: String, titles: List<Title>, onPick: (Title) -> Unit) {
-    if (titles.isEmpty()) return
+internal fun Shelf(key: String, label: String, titles: List<Title>?, onPick: (Title) -> Unit) {
     Fold(key, label) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
+        // Steht von Anfang an da, damit beim Laden nichts verrutscht.
+        if (titles.isNullOrEmpty()) Text(if (titles == null) "Wird geladen" else "Gerade nicht erreichbar")
+        else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
     }
 }
 
