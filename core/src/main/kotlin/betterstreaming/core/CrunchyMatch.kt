@@ -1,6 +1,7 @@
 package betterstreaming.core
 
 import java.text.Normalizer
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,13 +36,14 @@ object CrunchyMatch {
 
     /** Der passende Eintrag und die dortige Folge, oder null. Die Folge kann hinter dem Ende liegen, siehe [parts]. */
     fun match(seen: Seen, found: List<Anime>): Pair<Anime, Int>? {
-        val shows = found.distinctBy { it.id }.filter { it.kind in SHOWS }
-        fun named(name: String) = plain(name).let { p -> shows.filter { a -> (a.names + a.name).any { plain(it) == p } } }.singleOrNull()
+        fun named(name: String, kinds: Set<String> = SHOWS) = plain(name).let { p -> found.distinctBy { it.id }.filter { a -> a.kind in kinds && (a.names + a.name).any { plain(it) == p } } }.singleOrNull()
         query(seen)?.let(::named)?.let { anime ->
             // Die erste Staffel zählt ab eins, auch wenn Crunchyroll nicht alle Folgen hat.
-            val first = if (plain(seen.series).let { s -> (anime.names + anime.name).any { plain(it) == s } }) 1 else seen.first ?: if (seen.number <= 1) 1 else return null
+            val first = if (plain(seen.series).let { s -> (anime.names + anime.name).any { plain(it) == s } }) 1 else seen.first ?: 1
             return anime to seen.episode - maxOf(first, 1) + 1
         }
+        // Ableger wie „Kaiju No. 8: Narumi's Week at Work“, bei Crunchyroll eine Staffel der Serie.
+        if (plain(seen.title).isNotEmpty() && plain(seen.title) != plain(seen.series)) named("${seen.series} ${seen.title}", SHOWS + EXTRAS)?.let { return it to seen.episode - maxOf(seen.first ?: 1, 1) + 1 }
         // Dauerläufer wie One Piece: bei Crunchyroll in Staffeln zerlegt, bei MyAnimeList ein Eintrag ohne Ende.
         return named(seen.series)?.takeIf { it.total == 0 && seen.first != null && (seen.number <= 1 || seen.first > 1) }?.let { it to seen.episode }
     }
@@ -61,6 +63,36 @@ object CrunchyMatch {
         return (done + (now to rest)).takeIf { fits(now, rest, seen) }
     }
 
+    /**
+     * Wie [parts], zählt aber auch die Staffeln vor [start] mit: Folge 48 von „Slime“ Staffel 2 ist nach 24 Folgen Staffel 1
+     * die Folge 24 der zweiten. [episode]: Folge laut Crunchyrolls Staffelanfang oder, bei [chosen], von Hand eingetragen.
+     */
+    fun place(seen: Seen, start: Anime, episode: Int, chosen: Boolean, sequels: (Anime) -> List<Anime>, prequels: (Anime) -> List<Anime>): List<Pair<Anime, Int>>? {
+        val before by lazy { before(start, prequels) }
+        fun at(count: Int) = if (count < 1) null else parts(seen, start, count, sequels)
+        val shift = seen.episode - episode
+        return when {
+            chosen -> at(episode) ?: before.mapNotNull { at(episode - it) }.singleOrNull()
+            // Unbekannt, ob durchgezählt wird: nur wenn genau eine Lesart möglich ist.
+            seen.first == null && seen.number > 1 -> if (before.isEmpty()) null else (listOf(0) + before).mapNotNull { at(seen.episode - it) }.singleOrNull()
+            // Zwischenfolgen verschieben Crunchyrolls Anfang um eins oder zwei, die Summe der Vorgänger ist genauer.
+            shift > 0 -> at(seen.episode - (before.filter { abs(it - shift) <= 2 }.minByOrNull { abs(it - shift) } ?: shift))
+            else -> at(episode)
+        }
+    }
+
+    /** Folgen vor [start]: eine Staffel zurück, zwei zurück und so weiter. */
+    private fun before(start: Anime, prequels: (Anime) -> List<Anime>): List<Int> {
+        val sums = mutableListOf<Int>(); val seen = mutableSetOf(start.id); var now = start
+        repeat(8) {
+            val all = prequels(now).filter { it.id !in seen }
+            now = all.singleOrNull { it.kind in SHOWS } ?: all.singleOrNull() ?: return sums
+            seen += now.id
+            if (now.kind in SHOWS) { if (now.total == 0) return sums; sums += (sums.lastOrNull() ?: 0) + now.total }
+        }
+        return sums
+    }
+
     /** Ob [next] nur ein weiterer Teil derselben Staffel ist und keine neue Staffel. */
     private fun isPart(start: Anime, next: Anime): Boolean {
         if (next.kind !in SHOWS) return false
@@ -74,6 +106,7 @@ object CrunchyMatch {
 
     private val PART = Regex(""" (part|cour) (\d+|ii|iii|iv)\b| (\d+(st|nd|rd|th)|second|third) (part|cour)\b""")
     private val SHOWS = setOf("tv", "ona", "")
+    private val EXTRAS = setOf("special", "tv_special", "ova")
 
     /** Antwort der Seite: `{"rows":[…],"starts":{…}}`. Halb gesehene Folgen und Extras ohne ganze Nummer fallen weg. */
     fun read(rows: JSONArray, starts: Map<String, Int>): List<Seen> = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { r ->

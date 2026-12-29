@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -135,6 +136,12 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val ui by remote.ui.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as StreamingApp
     var webHome by remember { mutableIntStateOf(0) }
+    // „Zurück“ führt durch die zuletzt besuchten Seiten, zuletzt zu YouTube. Steht vorn, damit die Seiten selbst Vorrang haben.
+    val trail = remember { mutableStateListOf<Page>() }
+    var last by remember { mutableStateOf(page) }
+    LaunchedEffect(page) { if (page != last) { trail.removeAll { it == last || it == page }; trail += last; last = page } }
+    BackHandler(trail.isNotEmpty() || page != Page.YOUTUBE) { last = trail.removeLastOrNull() ?: Page.YOUTUBE; onPage(last) }
+    val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val browser = LocalUriHandler.current
@@ -187,12 +194,12 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
                 if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
+                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, { search = "${it.name} ${it.year ?: ""} Trailer deutsch"; onPage(Page.YOUTUBE) }) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }
                     }
-                }
+                } }
             }
         }
     }

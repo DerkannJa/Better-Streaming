@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import betterstreaming.core.Elsewhere
@@ -492,7 +493,7 @@ class StartTest {
         assertEquals(listOf("2 num_watched_episodes=1&status=watching", "2 num_watched_episodes=12&status=completed"), mal.sent.drop(1))
         sync.sync(); assertEquals(3, mal.sent.size)
         // Fremdes Profil wird nicht übernommen.
-        profile = "Q"; rows = listOf(row("GA", "Alpha", "Alpha", 1, 11)); assertFalse(sync.sync()); assertEquals(3, mal.sent.size); assertTrue("anderes Profil" in sync.ui.value.problem!!)
+        profile = "Q"; rows = listOf(row("GA", "Alpha", "Alpha", 1, 11)); assertTrue(sync.sync()); assertTrue(sync.ui.value.signIn); assertEquals(3, mal.sent.size); assertTrue("anderes Profil" in sync.ui.value.problem!!)
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 
@@ -516,7 +517,7 @@ class StartTest {
         val seen = betterstreaming.core.Seen("GX", "Anders", "Anders", 1, 19, "2026-12-01", 1)
         fun pick(id: Int) = betterstreaming.core.MyAnimeList("x", mal.url, mal.url).find(betterstreaming.core.MalLogin("A", "R", 0), id)
         sync.assign(seen, pick(1), 19); until({ mal.sent }) { mal.sent.last() == "3 num_watched_episodes=7&status=watching" }; until({ sync.ui.value }) { !sync.ui.value.busy }
-        val before = mal.sent.size; sync.assign(seen.copy(season = "GY"), pick(2), 19); until({ sync.ui.value }) { sync.ui.value.problem?.contains("nur 12 Folgen") == true && !sync.ui.value.busy }
+        val before = mal.sent.size; sync.assign(seen.copy(season = "GY"), pick(2), 19); until({ sync.ui.value }) { sync.ui.value.problem?.contains("passt nicht zu") == true && !sync.ui.value.busy }; assertFalse(sync.ui.value.signIn)
         assertEquals(before, mal.sent.size)
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
@@ -537,5 +538,31 @@ class StartTest {
         // Ausblenden bleibt über einen Neustart hinweg umkehrbar.
         sync.ignore(betterstreaming.core.Seen("GZ", "Zeta", "Zeta", 1, 2, "2026-12-01", 1)); assertEquals(listOf("GZ"), CrunchySync(app, list) { _, _ -> error("") }.ui.value.ruled.map { it.season })
         sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
+    @Test fun `Wischgeste fuehrt in jedem Tab zurueck statt hinaus`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun back() { compose.waitForIdle(); it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+            fun open(): Boolean { var caught = false; it.onActivity { a -> caught = !a.isFinishing }; return caught }
+            compose.onNodeWithText("Web").performClick(); compose.onNodeWithText("Filme & Serien").performClick()
+            // Erst die Suche, dann die vorige Seite, dann YouTube.
+            compose.onNodeWithText("Film oder Serie").performTextInput("Frieren"); back()
+            compose.onNodeWithText("Frieren").assertDoesNotExist(); compose.onNodeWithText("Film oder Serie").assertIsDisplayed()
+            back(); compose.onNodeWithText("Adresse oder Suche").assertIsDisplayed()
+            back(); compose.onNodeWithText("Adresse oder Suche").assertDoesNotExist(); compose.onNodeWithText("Film oder Serie").assertDoesNotExist(); assertTrue(open())
+            // Hin und her ergibt keine endlose Kette, und erst auf YouTube schließt die Geste die App.
+            repeat(3) { compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("YouTube").performClick() }
+            back(); assertTrue(open()); compose.onNodeWithText("Film oder Serie").assertIsDisplayed()
+            back(); assertTrue(open()); compose.onNodeWithText("Film oder Serie").assertDoesNotExist()
+            it.onActivity { a -> assertFalse(a.onBackPressedDispatcher.hasEnabledCallbacks()) }
+        }
+    }
+
+    @Test fun `Aus einer Meldung geoeffnet fuehrt zurueck zu YouTube`() {
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)).use {
+            compose.onNodeWithText("Film oder Serie").assertIsDisplayed(); compose.waitForIdle()
+            it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("Film oder Serie").assertDoesNotExist(); assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, it.state)
+        }
     }
 }

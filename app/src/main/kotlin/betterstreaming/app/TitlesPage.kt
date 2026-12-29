@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,6 +11,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -31,12 +34,24 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
 fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, onTrailer: (Title) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Wo man vor der Suche stand; dorthin führt „Zurück“.
+    var row by rememberSaveable { mutableIntStateOf(0) }
+    var offset by rememberSaveable { mutableIntStateOf(0) }
+    fun search(now: String) {
+        if (text.isBlank() && now.isNotBlank()) { row = list.firstVisibleItemIndex; offset = list.firstVisibleItemScrollOffset; if (row > 0) list.requestScrollToItem(0) }
+        text = now
+    }
+    BackHandler(text.isNotEmpty()) { text = ""; focus.clearFocus(); scope.launch { withFrameNanos {}; list.scrollToItem(row, offset) } }
     var titles by remember { mutableStateOf(emptyList<Title>()) }
     var status by remember { mutableStateOf<String?>(null) }
     val remembered by watchlist.items.collectAsStateWithLifecycle()
@@ -67,10 +82,10 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     details?.let { title ->
         TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, { s, u -> remote.open(s, u); details = null }) { details = null }
     }
-    LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(modifier, list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
-                text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
+                text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
                 castButton()
@@ -87,7 +102,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                 TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }) { s, u -> remote.open(s, u) }
             }
         }
-        if (text.isBlank() && anime != null) item { AnimeSection(anime) { text = it } }
+        if (text.isBlank() && anime != null) item { AnimeSection(anime, ::search) }
         if (text.isBlank()) item { Shelf("Neu bei deinen Diensten", fresh) { details = it } }
         if (text.isBlank()) item { Shelf("Beliebt bei deinen Diensten", popular) { details = it } }
         if (text.isBlank()) item {

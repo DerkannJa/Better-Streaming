@@ -538,13 +538,13 @@ class CoreTest {
         val one = anime(1, "Frieren: Beyond Journey's End", 28); val two = anime(2, "Frieren: Beyond Journey's End Season 2", 10, "Sousou no Frieren 2nd Season")
         val movie = anime(3, "Frieren: Beyond Journey's End", 1, kind = "movie"); val all = listOf(one, two, movie)
         val f = "Frieren: Beyond Journey's End"
-        fun hit(s: Seen, list: List<Anime> = all) = CrunchyMatch.match(s, list)?.let { (a, e) -> CrunchyMatch.parts(s, a, e) { emptyList() } }?.single()?.let { it.first.id to it.second }
+        fun hit(s: Seen, list: List<Anime> = all) = CrunchyMatch.match(s, list)?.let { (a, e) -> CrunchyMatch.place(s, a, e, false, { emptyList() }) { if (it.id == 2) listOf(one) else emptyList() } }?.single()?.let { it.first.id to it.second }
         assertEquals(1 to 5, hit(seen(f, "$f (German Dub)", 1, 5)))
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 3))); assertEquals(2 to 3, hit(seen(f, "Season 2", 2, 3)))
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 31, first = 29)), "fortlaufend gezählt")
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 1, 31, first = 29)), "falsche Staffelnummer")
         // Unklar heißt: nachfragen.
-        assertNull(hit(seen(f, f, 2, 3))); assertNull(hit(seen(f, "$f Season 2", 2, 31, first = null))); assertNull(hit(seen(f, "$f Season 3", 3, 1)))
+        assertNull(hit(seen(f, f, 2, 3))); assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 31, first = null))); assertNull(hit(seen(f, "$f Season 2", 2, 3, first = null), listOf(two.copy(id = 7)))); assertNull(hit(seen(f, "$f Season 3", 3, 1)))
         assertNull(hit(seen(f, "$f Season 2", 2, 11))); assertNull(hit(seen(f, f, 1, 5), listOf(one, one.copy(id = 9))))
         assertNull(hit(seen(f, "$f Season 2", 2, 3, played = "2026-12-01T20:00:00Z"), listOf(two.copy(start = "2027-01-09"))))
         assertEquals(2 to 3, hit(seen(f, "$f Season 2", 2, 3), listOf(two.copy(start = "2026"))))
@@ -574,5 +574,22 @@ class CoreTest {
         assertNull(parts(12, two.copy(name = "86 Season 2", names = setOf("86 2nd Season")))); assertNull(parts(12, two.copy(name = "86 Season 2 Part 1", names = emptySet())))
         assertNull(parts(12, two.copy(kind = "movie"))); assertNull(parts(12, two, two.copy(id = 3)))
         assertEquals(listOf(1 to 11, 2 to 3), parts(14, two.copy(name = "86 2nd Cour", names = emptySet(), total = 0)))
+    }
+
+    @Test fun `Ueber die ganze Serie durchgezaehlte Staffeln`() {
+        val name = "That Time I Got Reincarnated as a Slime"
+        fun anime(id: Int, title: String, total: Int, kind: String = "tv") = Anime(id, title, null, 0, total, "", emptySet(), "2018-10", kind)
+        val one = anime(1, name, 24); val two = anime(2, "$name Season 2", 12); val part = anime(3, "$name Season 2 Part 2", 12); val three = anime(4, "$name Season 3", 24); val film = anime(5, "$name the Movie", 1, "movie")
+        val next = { a: Anime -> when (a.id) { 1 -> listOf(two); 2 -> listOf(part); 3 -> listOf(film); else -> emptyList() } }
+        val back = { a: Anime -> when (a.id) { 4 -> listOf(film); 5 -> listOf(part); 3 -> listOf(two); 2 -> listOf(one); else -> emptyList() } }
+        fun hit(season: Int, episode: Int, first: Int?) = Seen("S", name, "Season $season", season, episode, "2026-12-01", first).let { s -> CrunchyMatch.match(s, listOf(one, two, part, three))?.let { (a, e) -> CrunchyMatch.place(s, a, e, false, next, back) } }?.map { it.first.id to it.second }
+        for (first in listOf(24, 25, null)) { assertEquals(listOf(2 to 12, 3 to 12), hit(2, 48, first), "$first"); assertEquals(listOf(2 to 12, 3 to 1), hit(2, 37, first), "$first") }
+        assertEquals(listOf(4 to 1), hit(3, 49, 49)); assertEquals(listOf(4 to 2), hit(3, 50, null)); assertNull(hit(2, 61, 25))
+        // Mehrdeutig: Folge 30 gibt es nur durchgezählt, Folge 10 nur einzeln.
+        assertEquals(listOf(2 to 6), hit(2, 30, null)); assertEquals(listOf(2 to 10), hit(2, 10, null))
+        fun chosen(episode: Int) = CrunchyMatch.place(Seen("S", name, "Season 2", 2, 48, "2026-12-01", null), two, episode, true, next, back)?.map { it.first.id to it.second }
+        assertEquals(listOf(2 to 12, 3 to 12), chosen(48)); assertEquals(listOf(2 to 12, 3 to 12), chosen(24)); assertNull(chosen(99))
+        val spin = anime(9, "Kaiju No. 8: Narumi's Week at Work", 4, "special"); val s = Seen("K", "Kaiju No. 8", "Narumi's Week at Work", 1, 4, "2026-12-01", 1)
+        assertEquals(9 to 4, CrunchyMatch.match(s, listOf(anime(8, "Kaiju No. 8", 12), spin))?.let { it.first.id to it.second })
     }
 }

@@ -54,9 +54,12 @@ class MyAnimeList(private val client: String, private val site: String = "https:
     fun find(login: MalLogin, id: Int): Anime = call("GET", "$api/anime/$id?fields=my_list_status,$FIELDS", login).let { anime(it, it.optJSONObject("my_list_status")) }
 
     /** Direkte Fortsetzungen, z. B. der zweite Teil einer geteilten Staffel. */
-    fun sequels(login: MalLogin, id: Int): List<Anime> {
+    fun sequels(login: MalLogin, id: Int) = related(login, id, "sequel")
+    fun prequels(login: MalLogin, id: Int) = related(login, id, "prequel")
+
+    private fun related(login: MalLogin, id: Int, relation: String): List<Anime> {
         val list = call("GET", "$api/anime/$id?fields=related_anime", login).optJSONArray("related_anime") ?: return emptyList()
-        return (0 until list.length()).map { list.getJSONObject(it) }.filter { it.optString("relation_type") == "sequel" }.map { find(login, it.getJSONObject("node").getInt("id")) }
+        return (0 until list.length()).map { list.getJSONObject(it) }.filter { it.optString("relation_type") == relation }.map { find(login, it.getJSONObject("node").getInt("id")) }
     }
 
     /** Trägt die gesehenen Folgen ein; mit der letzten wird der Anime abgeschlossen. */

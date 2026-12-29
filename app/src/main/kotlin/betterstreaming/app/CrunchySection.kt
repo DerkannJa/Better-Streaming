@@ -55,7 +55,7 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
     if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     ui.problem?.let {
         Text(it, color = MaterialTheme.colorScheme.error)
-        TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }
+        if (ui.signIn) TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }
     }
     if (ui.plan.isNotEmpty()) Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
@@ -118,7 +118,7 @@ private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Folge ${seen.episode} bei Crunchyroll ist bei MyAnimeList Folge:")
                 OutlinedTextField(episode, { episode = it.filter(Char::isDigit).take(4) }, singleLine = true, isError = number == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    supportingText = { if (picked.total > 0) Text(if ((number ?: 0) > picked.total) "Hat ${picked.total} Folgen, der Rest zählt im nächsten Teil weiter." else "1 bis ${picked.total}") })
+                    supportingText = { if (picked.total > 0) Text(if ((number ?: 0) > picked.total) "Hat ${picked.total} Folgen. Die App rechnet die übrigen Teile und Staffeln mit ein." else "1 bis ${picked.total}") })
             }
         },
         confirmButton = { TextButton({ sync.assign(seen, picked, number!!); onClose() }, enabled = number != null) { Text("Merken") } },

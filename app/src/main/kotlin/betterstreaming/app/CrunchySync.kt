@@ -31,14 +31,17 @@ data class CrunchyHistory(val profile: String, val rows: JSONArray, val starts: 
 }
 
 /** Nicht angemeldet. */
-internal class CrunchyLoginException : Exception("Bitte neu bei Crunchyroll anmelden")
+internal class CrunchyLoginException(message: String = "Bitte neu bei Crunchyroll anmelden") : Exception(message)
+
+/** Eine Zuordnung geht nicht auf; mit der Verbindung ist alles in Ordnung. */
+private class UnclearException(message: String) : Exception(message)
 
 /** Vorgemerkte Änderung: [anime] steht danach auf Folge [episode]. */
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
 
-/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. */
+/** [plan]: wartet beim ersten Mal auf Zustimmung. [open]: ohne sichere Zuordnung. [ruled]: von Hand ausgeblendet oder zugeordnet. [signIn]: neu anmelden könnte helfen. */
 data class CrunchyUi(
-    val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null,
+    val connected: Boolean = false, val busy: Boolean = false, val last: Long = 0, val problem: String? = null, val signIn: Boolean = false,
     val plan: List<CrunchyChange> = emptyList(), val open: List<Seen> = emptyList(), val ruled: List<Seen> = emptyList(),
 )
 
@@ -73,13 +76,13 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         if (!live.value.connected || !anime.ui.value.connected) return true
         return guarded {
             val agreed = prefs.getBoolean("agreed", false)
-            val starts = prefs.all.filterKeys { it.startsWith("start:") }.entries.associate { it.key.removePrefix("start:") to it.value as Int }
+            val starts = prefs.all.filterKeys { it.startsWith("first:") }.entries.associate { it.key.removePrefix("first:") to it.value as Int }
             // Regeln aus älteren Versionen kennen den Titel nicht; dafür einmal weiter zurückblättern.
             val rules = prefs.all.keys.filter { it.startsWith("rule:") }.map { it.removePrefix("rule:") }.toSet()
             val unnamed = !prefs.getBoolean("named", false) && rules.any { id -> live.value.ruled.none { it.season == id } }
             val history = fetch(starts.keys, !agreed || unnamed)
-            if (history.profile != prefs.getString("profile", "")) throw LoungeException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
-            prefs.edit { history.starts.forEach { (season, first) -> putInt("start:$season", first) } }
+            if (history.profile != prefs.getString("profile", "")) throw CrunchyLoginException("Bei Crunchyroll ist ein anderes Profil aktiv, bitte neu verbinden")
+            prefs.edit { history.starts.forEach { (season, first) -> putInt("first:$season", first) } }
             val all = starts + history.starts
             val recent = CrunchyMatch.read(history.rows, all)
             repair(recent)
@@ -120,17 +123,18 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         prefs.getString("rule:${seen.season}", null)?.let { rule ->
             val (id, shift) = rule.split(':').map { it.toInt() }
             val entry = anime.use { find(it, id) }
-            return split(seen, entry, seen.episode - shift)
+            return CrunchyMatch.parts(seen, entry, seen.episode - shift, ::sequels)
         }
         return search(seen)
     }
 
-    private fun split(seen: Seen, entry: Anime, episode: Int) = CrunchyMatch.parts(seen, entry, episode) { part -> anime.use { sequels(it, part.id) } }
+    private fun sequels(of: Anime) = anime.use { sequels(it, of.id) }
+    private fun place(seen: Seen, entry: Anime, episode: Int, chosen: Boolean) = CrunchyMatch.place(seen, entry, episode, chosen, ::sequels) { of -> anime.use { prequels(it, of.id) } }
 
     private fun search(seen: Seen): List<Pair<Anime, Int>>? {
-        for (text in listOfNotNull(CrunchyMatch.query(seen), seen.series).distinct()) {
+        for (text in listOfNotNull(CrunchyMatch.query(seen), "${seen.series} ${seen.title}", seen.series).distinct()) {
             if (text.length < 3) continue
-            CrunchyMatch.match(seen, anime.use { search(it, text) })?.let { (entry, episode) -> return split(seen, entry, episode) }
+            CrunchyMatch.match(seen, anime.use { search(it, text) })?.let { (entry, episode) -> return place(seen, entry, episode, false) }
         }
         return null
     }
@@ -188,8 +192,8 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
 
     /** Merkt sich: [seen] ist bei [entry] die Folge [episode]. Gilt für die ganze Staffel. Liegt die Folge hinter dem Ende, geht es im nächsten Teil weiter. */
     fun assign(seen: Seen, entry: Anime, episode: Int) = background {
-        val parts = split(seen, entry, episode) ?: throw LoungeException("${entry.name} hat nur ${entry.total} Folgen, und der nächste Teil ist nicht eindeutig. Bitte den richtigen Teil direkt wählen")
-        prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - episode}") }
+        val parts = place(seen, entry, episode, true) ?: throw UnclearException("Folge $episode passt nicht zu ${entry.name} (${entry.total} Folgen). Bitte die Staffel wählen, in der die Folge liegt, und deren Nummer dort eintragen.")
+        prefs.edit { putString("rule:${seen.season}", "${entry.id}:${seen.episode - parts.sumOf { it.second }}") }
         keepRuled(live.value.ruled.filter { it.season != seen.season } + seen)
         write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) })
         keepOpen(live.value.open.filter { it.season != seen.season })
@@ -206,11 +210,11 @@ class CrunchySync(private val app: Context, private val anime: AnimeList, privat
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Crunchyroll-Abgleich", e)
             val text = when (e) {
-                is CrunchyLoginException -> e.message
+                is CrunchyLoginException, is UnclearException -> e.message
                 is TimeoutException -> "Crunchyroll antwortet nicht"
                 else -> "Abgleich nicht möglich (${e.message ?: e.javaClass.simpleName})"
             }
-            live.update { it.copy(problem = text) }
+            live.update { it.copy(problem = text, signIn = e !is UnclearException) }
             if (e is CrunchyLoginException && !prefs.getBoolean("told", false)) { prefs.edit { putBoolean("told", true) }; tell("Crunchyroll-Abgleich steht", "Bitte einmal neu anmelden.") }
             e is CrunchyLoginException
         } finally { live.update { it.copy(busy = false) } }
@@ -309,6 +313,8 @@ internal object CrunchyPage {
   if (window.top !== window) return;
   const known = new Set(KNOWN), pages = PAGES;
   let current = '';
+  // Zwischenfolgen wie 24.9 tragen eine ganze Nummer, zählen aber nicht mit.
+  const whole = m => Number.isInteger(m.episode_number) && (typeof m.sequence_number !== 'number' || Number.isInteger(m.sequence_number)) && !/^\d+\.\d/.test(m.episode || '');
   const tell = m => crunchy.postMessage(JSON.stringify(m));
   const plain = window.fetch.bind(window);
   const run = async token => {
@@ -331,7 +337,7 @@ internal object CrunchyPage {
           const m = x.panel && x.panel.episode_metadata;
           if (!m || !m.season_id) continue;
           rows.push({ season: m.season_id, series: m.series_title || '', title: m.season_title || '', number: m.season_number || 1,
-            episode: Number.isInteger(m.episode_number) ? m.episode_number : 0, played: x.date_played || '',
+            episode: whole(m) ? m.episode_number : 0, played: x.date_played || '',
             watched: !!x.fully_watched || (m.duration_ms > 0 && (x.playhead || 0) * 1000 >= m.duration_ms * 0.85) });
         }
         const next = answer.meta && answer.meta.next_page;
@@ -340,7 +346,7 @@ internal object CrunchyPage {
       const seasons = [...new Set(rows.filter(r => r.watched && r.episode && !known.has(r.season)).map(r => r.season))];
       for (const s of seasons) {
         try {
-          const numbers = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(s) + '/episodes?locale=en-US')).data || []).map(e => e.episode_number).filter(Number.isInteger);
+          const numbers = ((await get('/content/v2/cms/seasons/' + encodeURIComponent(s) + '/episodes?locale=en-US')).data || []).filter(whole).map(e => e.episode_number);
           if (numbers.length) starts[s] = Math.min(...numbers);
         } catch (e) {}
       }
