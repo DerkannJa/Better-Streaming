@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.update
 data class AnimeUi(val connected: Boolean = false, val list: List<Anime> = emptyList(), val problem: String? = null)
 
 /** Verbindung zu MyAnimeList. Anmeldung nur auf deren Seite; die Schlüssel liegen in der App und nicht in der Sicherung. */
-class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it) }) {
+class AnimeList(private val app: Context, private val make: (String) -> MyAnimeList = { MyAnimeList(it, gap = 350) }) {
     private val prefs = app.getSharedPreferences("mal", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val live = MutableStateFlow(AnimeUi(prefs.contains("access")))
@@ -102,10 +102,15 @@ internal fun AnimeSection(anime: AnimeList, onFind: (String) -> Unit) {
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
         else {
-            Fold("schaue", "Schaue ich gerade (${ui.list.size})", inner = true) {
-                if (ui.list.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
-                ui.list.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+            val (through, now) = ui.list.partition { it.upToDate() }
+            Fold("schaue", "Schaue ich gerade (${now.size})", inner = true) {
+                if (now.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
+                now.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
                 TextButton({ adding = true }, contentPadding = PaddingValues(0.dp)) { Text("Hinzufügen") }
+            }
+            // Kommt eine neue Folge oder Staffel dazu, wandert der Anime von selbst zurück nach oben.
+            if (through.isNotEmpty()) Fold("aktuell", "Auf dem neuesten Stand (${through.size})", inner = true) {
+                through.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
             }
             CrunchySection(sync, crunchy) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
         }
@@ -125,7 +130,7 @@ internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(ve
             Text("Folge ${a.watched}" + if (a.total > 0) " von ${a.total}" else "", style = MaterialTheme.typography.bodySmall)
         }
     }
-    FilledTonalButton(onNext) { Text("Folge ${a.watched + 1} gesehen") }
+    if (a.total == 0 || a.watched < a.total) FilledTonalButton(onNext) { Text("Folge ${a.watched + 1} gesehen") }
 }
 
 @Composable

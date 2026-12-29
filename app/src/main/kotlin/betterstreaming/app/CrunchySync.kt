@@ -39,6 +39,9 @@ internal class CrunchyLoginException(message: String = "Bitte neu bei Crunchyrol
 /** Eine Zuordnung geht nicht auf; mit der Verbindung ist alles in Ordnung. */
 private class UnclearException(message: String) : Exception(message)
 
+/** MyAnimeList lehnt mehrere Abfragen nacheinander ab. */
+private class SlowException(val reason: String) : Exception("MyAnimeList nimmt gerade nichts mehr an ($reason). Der Rest folgt von selbst in 15 Minuten.")
+
 /** Vorgemerkte Änderung: [anime] steht danach auf Folge [episode]. */
 data class CrunchyChange(val seen: Seen, val anime: Anime, val episode: Int)
 
@@ -56,6 +59,7 @@ data class CrunchyUi(
 class CrunchySync(
     private val app: Context, private val anime: AnimeList,
     private val fetchExtra: (known: Set<String>) -> CrunchyHistory = { CrunchyPage.read(app, it, "", extra = true) },
+    private val later: (Context) -> Unit = ::soon,
     /** Liest alles nach dem Zeitpunkt [since]; leer heißt: bis zum Anfang des Verlaufs. */
     private val fetch: (known: Set<String>, since: String) -> CrunchyHistory = { known, since -> CrunchyPage.read(app, known, since) },
 ) {
@@ -84,7 +88,10 @@ class CrunchySync(
             if (history.profile != account.profile) throw UnclearException("Das Profil hat sich geändert, bitte noch einmal versuchen.")
             remember(history.starts)
             val news = CrunchyMatch.merge(CrunchyMatch.read(history.rows, starts + history.starts)).filter(::isNew)
-            work(news, false, extra = true)
+            // Die Anmeldung dieses Accounts ist danach weg, deshalb geht es hier nicht von selbst weiter.
+            try { work(news, false, extra = true) } catch (e: SlowException) {
+                throw UnclearException("MyAnimeList nimmt gerade nichts mehr an (${e.reason}). Trag das Gefundene ein und übernimm den Account später noch einmal, Erledigtes wird dann übersprungen.")
+            }
             if (live.value.plan.isEmpty()) throw UnclearException(if (news.isEmpty()) "Von dort gibt es nichts Neues einzutragen." else "Von dort ließ sich nichts Neues sicher zuordnen.")
         } finally { CrunchyPage.forgetExtra() }
     }
@@ -131,11 +138,18 @@ class CrunchySync(
     }
 
     private fun work(news: List<Seen>, agreed: Boolean, extra: Boolean = false) {
-        val plan = mutableListOf<CrunchyChange>(); val open = mutableListOf<Seen>()
+        val plan = mutableListOf<CrunchyChange>(); val open = mutableListOf<Seen>(); val failed = mutableListOf<Pair<Seen, String>>()
+        var row = 0; var slow: String? = null
         for ((i, seen) in news.withIndex()) {
             if (news.size > 3) live.update { it.copy(step = i + 1 to news.size) }
-            val parts = locate(seen) ?: run { open += seen; null } ?: continue
-            val missing = parts.filter { (entry, episode) -> entry.status != "completed" && entry.watched < episode }
+            // Eine Serie, an der MyAnimeList scheitert, hält die anderen nicht auf.
+            val parts = try { locate(seen).also { row = 0 } } catch (e: LoungeException) {
+                if (!skippable(e)) throw e
+                failed += seen to e.message.orEmpty()
+                if (++row >= 3) { slow = e.message; break }
+                continue
+            } ?: run { open += seen; null } ?: continue
+            val missing = parts.filter { (entry, episode) -> entry.status != "completed" && (entry.watched < episode || entry.total in 1..episode) }
             if (missing.isEmpty()) done(seen)
             for ((entry, episode) in missing) {
                 // Zwei Fassungen derselben Staffel (Original und Synchro) sind eine Änderung.
@@ -143,15 +157,21 @@ class CrunchySync(
                 if (twin < 0) plan += CrunchyChange(seen, entry, episode) else if (plan[twin].episode < episode) plan[twin] = CrunchyChange(seen, entry, episode)
             }
             // Bei langen Verläufen zwischendurch eintragen, damit ein Abbruch nicht alles kostet.
-            if (agreed && plan.size >= 20) { write(plan); plan.clear() }
+            if (agreed && plan.size >= 20) { failed += write(plan); plan.clear() }
         }
-        if (agreed) write(plan) else live.update { it.copy(plan = plan, extra = extra) }
-        if (!agreed && !extra && plan.isEmpty()) prefs.edit { putBoolean("agreed", true) }
+        if (agreed) failed += write(plan) else live.update { it.copy(plan = plan, extra = extra) }
+        if (!agreed && !extra && plan.isEmpty() && failed.isEmpty()) prefs.edit { putBoolean("agreed", true) }
         val before = live.value.open.map { it.key }.toSet()
-        keepOpen(if (extra) CrunchyMatch.merge(live.value.open + open) else open)
+        // Übersprungenes bleibt vorgemerkt und wird jedes Mal wieder versucht.
+        keepOpen(CrunchyMatch.merge((if (extra || slow != null) live.value.open else emptyList()) + open + failed.map { it.first }))
         val fresh = open.filter { it.key !in before }
         if (agreed && fresh.isNotEmpty()) tell("Crunchyroll: Zuordnung fehlt", "Welcher Eintrag bei MyAnimeList ist ${fresh.first().label}?" + if (fresh.size > 1) " (und ${fresh.size - 1} weitere)" else "")
+        slow?.let { throw SlowException(it) }
+        if (failed.isNotEmpty()) live.update { it.copy(problem = "Übersprungen, kommt beim nächsten Mal wieder dran: " + failed.map { (seen, why) -> "${seen.label} ($why)" }.distinct().take(3).joinToString() + if (failed.size > 3) " und ${failed.size - 3} weitere" else "") }
     }
+
+    /** Antworten, die nur diese eine Abfrage betreffen; ohne Netz oder Anmeldung hat Weitermachen keinen Sinn. */
+    private fun skippable(e: LoungeException) = e.httpStatus != null && e.httpStatus != 401
 
     /** Alle Teile bis zur gesehenen Folge; meist ist es nur einer. */
     private fun locate(seen: Seen): List<Pair<Anime, Int>>? {
@@ -188,14 +208,19 @@ class CrunchySync(
         prefs.edit { putBoolean("parts", true) }
     }
 
-    private fun write(plan: List<CrunchyChange>) {
+    /** Gibt zurück, was MyAnimeList nicht angenommen hat. */
+    private fun write(plan: List<CrunchyChange>): List<Pair<Seen, String>> {
+        val failed = mutableListOf<Pair<Seen, String>>()
         plan.forEach { change ->
             // Frischer Stand, damit nichts zurückfällt, was inzwischen woanders eingetragen wurde.
-            anime.use { login -> find(login, change.anime.id).let { if (it.status != "completed" && it.watched < change.episode) watched(login, it, change.episode) } }
+            try {
+                anime.use { login -> find(login, change.anime.id).let { if (it.status != "completed" && (it.watched < change.episode || it.total in 1..change.episode)) watched(login, it, change.episode) } }
+            } catch (e: LoungeException) { if (skippable(e)) failed += change.seen to e.message.orEmpty() else throw e }
         }
         // Erst wenn alle Teile stehen, sonst fehlte nach einem Abbruch der letzte.
-        plan.map { it.seen }.distinct().forEach(::done)
+        plan.map { it.seen }.distinct().filter { seen -> failed.none { it.first == seen } }.forEach(::done)
         if (plan.isNotEmpty()) anime.refresh()
+        return failed.distinctBy { it.first }
     }
 
     private fun done(seen: Seen) = prefs.edit { putInt("done:${seen.season}", seen.episode); putInt("done:${seen.key}", seen.episode) }
@@ -209,7 +234,8 @@ class CrunchySync(
 
     /** Stimmt der Vorschau zu; ab dann läuft alles von selbst. */
     fun agree() = background {
-        write(live.value.plan)
+        val failed = write(live.value.plan)
+        if (failed.isNotEmpty()) keepOpen(CrunchyMatch.merge(live.value.open + failed.map { it.first }))
         prefs.edit { putBoolean("agreed", true) }
         live.update { it.copy(plan = emptyList(), extra = false) }
     }
@@ -236,7 +262,7 @@ class CrunchySync(
     fun assign(seen: Seen, entry: Anime, episode: Int) = background {
         val parts = place(seen, entry, episode, true) ?: throw UnclearException("Folge $episode passt nicht zu ${entry.name} (${entry.total} Folgen). Bitte die Staffel wählen, in der die Folge liegt, und deren Nummer dort eintragen.")
         rule(seen, "${entry.id}:${seen.episode - parts.sumOf { it.second }}")
-        write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) })
+        write(parts.map { (part, reached) -> CrunchyChange(seen, part, reached) }).firstOrNull()?.let { throw UnclearException("Noch nicht eingetragen, kommt beim nächsten Abgleich wieder dran (${it.second})") }
         keepOpen(live.value.open.filter { it.key != seen.key })
     }
 
@@ -251,11 +277,12 @@ class CrunchySync(
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Crunchyroll-Abgleich", e)
             val text = when (e) {
-                is CrunchyLoginException, is UnclearException -> e.message
+                is CrunchyLoginException, is UnclearException, is SlowException -> e.message
                 is TimeoutException -> "Crunchyroll antwortet nicht"
                 else -> "Abgleich nicht möglich (${e.message ?: e.javaClass.simpleName})"
             }
-            live.update { it.copy(problem = text, signIn = e !is UnclearException) }
+            live.update { it.copy(problem = text, signIn = e is CrunchyLoginException || e is TimeoutException || e is LoungeException && e.httpStatus == null) }
+            if (e is SlowException) later(app)
             if (e is CrunchyLoginException && !prefs.getBoolean("told", false)) { prefs.edit { putBoolean("told", true) }; tell("Crunchyroll-Abgleich steht", "Bitte einmal neu anmelden.") }
             e is CrunchyLoginException
         } finally { live.update { it.copy(busy = false, step = null) } }
@@ -277,6 +304,13 @@ class CrunchySync(
     companion object {
         private const val IGNORE = "-"
         internal val DATE = Regex("[0-9][0-9TZ:.+-]{9,39}")
+
+        /** Setzt einen gebremsten Abgleich nach einer Pause fort, auch bei geschlossener App. */
+        fun soon(context: Context) {
+            val request = OneTimeWorkRequestBuilder<CrunchyWorker>().setInitialDelay(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("crunchyroll-rest", ExistingWorkPolicy.REPLACE, request)
+        }
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<CrunchyWorker>(3, TimeUnit.HOURS)

@@ -615,4 +615,32 @@ class CoreTest {
         busy = 1; org.junit.jupiter.api.Assertions.assertThrows(LoungeException::class.java) { mal.watched(login, Anime(1, "A", null, 0, 5, ""), 2) }; assertEquals(4, seen.size)
         server.stop(0)
     }
+
+    @Test fun `Weiterleitungen nur auf demselben Server, Schluessel bleibt dort`() {
+        val foreign = java.util.Collections.synchronizedList(mutableListOf<String?>()); val other = web { x -> foreign += x.requestHeaders.getFirst("Authorization"); x.say(200, "{}") }
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = web { x ->
+            val path = x.requestURI.path; seen += path + " " + x.requestHeaders.getFirst("Cookie")
+            fun to(where: String) { x.responseHeaders.add("Location", where); x.responseHeaders.add("Set-Cookie", "k=1; Path=/"); x.say(307, "") }
+            when {
+                path == "/anime" && x.requestHeaders.getFirst("Cookie") == null -> to(x.requestURI.toString())
+                path == "/anime" -> x.say(200, """{"data":[]}""")
+                path == "/anime/5" -> to("http://127.0.0.1:${other.address.port}/login")
+                else -> to("/kreis")
+            }
+        }
+        val url = "http://127.0.0.1:${server.address.port}"; val mal = MyAnimeList("ID", url, url, listOf(1)); val login = MalLogin("A", "R", 0)
+        assertTrue(mal.search(login, "x").isEmpty()); assertEquals(listOf("/anime null", "/anime k=1"), seen)
+        val e = runCatching { mal.find(login, 5) }.exceptionOrNull() as LoungeException; assertEquals(307, e.httpStatus); assertTrue("Ziel 127.0.0.1/login" in e.message!!); assertTrue(foreign.isEmpty())
+        seen.clear(); assertTrue(runCatching { mal.find(login, 6) }.isFailure); assertEquals(8, seen.size)
+        server.stop(0); other.stop(0)
+    }
+
+    @Test fun `Auf dem neuesten Stand`() {
+        val day = java.time.LocalDate.of(2026, 12, 29)
+        fun at(watched: Int, total: Int, airing: Boolean = false, start: String = "2026-12-08") = Anime(1, "A", null, watched, total, "watching", start = start, airing = airing).upToDate(day)
+        assertTrue(at(12, 12)); assertFalse(at(11, 12)); assertFalse(at(3, 0))
+        // Vierte Folge lief heute.
+        assertFalse(at(3, 12, true)); assertTrue(at(4, 12, true)); assertTrue(at(4, 0, true)); assertFalse(at(4, 12, true, "2026-12")); assertFalse(at(0, 12, true, "2027-01-05"))
+    }
 }

@@ -5,20 +5,29 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import org.json.JSONObject
 
 /** Anmeldung bei MyAnimeList. [until]: Ablauf in Millisekunden. */
 data class MalLogin(val access: String, val refresh: String, val until: Long)
 
-/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. */
+/** [total]: 0, solange die Folgenzahl offen ist. [names]: alle bekannten Titel. [start]: Erstausstrahlung, z. B. „2023-09-29“ oder nur „2023“. [kind]: z. B. „tv“ oder „movie“. [airing]: läuft gerade. */
 data class Anime(
     val id: Int, val name: String, val poster: String?, val watched: Int, val total: Int, val status: String,
-    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "",
-)
+    val names: Set<String> = emptySet(), val start: String = "", val kind: String = "", val airing: Boolean = false,
+) {
+    /** Nichts mehr offen: alles gesehen oder, bei laufenden Serien, bis zur Folge dieser Woche (geschätzt ab dem Start, MyAnimeList nennt sie nicht). */
+    fun upToDate(today: LocalDate = LocalDate.now()): Boolean {
+        if (total > 0 && watched >= total) return true
+        val first = if (airing) runCatching { LocalDate.parse(start) }.getOrNull() else null
+        return first != null && watched > 0 && watched >= ChronoUnit.DAYS.between(first, today) / 7 + 1
+    }
+}
 
 /** Offizielle Schnittstelle von MyAnimeList, angemeldet auf deren Seite (OAuth mit PKCE, ohne Passwort in der App). */
-class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2", private val pauses: List<Long> = listOf(2_000, 8_000)) {
+class MyAnimeList(private val client: String, private val site: String = "https://myanimelist.net", private val api: String = "https://api.myanimelist.net/v2", private val pauses: List<Long> = listOf(2_000, 8_000), private val gap: Long = 0) {
     /**
      * Seite zum Anmelden. [verifier] braucht danach [login]. Nur die nötigsten Angaben, wie andere Apps sie schicken. Fremde Antworten scheitern am [verifier].
      */
@@ -79,21 +88,30 @@ class MyAnimeList(private val client: String, private val site: String = "https:
             more.optString("en").ifEmpty { null }?.let(::add)
             more.optJSONArray("synonyms")?.let { list -> (0 until list.length()).forEach { add(list.getString(it)) } }
         },
-        node.optString("start_date"), node.optString("media_type"),
+        node.optString("start_date"), node.optString("media_type"), node.optString("status") == "currently_airing",
     )
 
     /** Bei langen Listen bremst MyAnimeList manchmal; Abfragen warten dann kurz und versuchen es noch einmal. */
     private fun call(method: String, url: String, login: MalLogin?, fields: Map<String, String>? = null): JSONObject {
         for (wait in if (method == "GET") pauses else emptyList()) {
-            try { return once(method, url, login, fields) } catch (e: LoungeException) { if (e.httpStatus != 429 && e.httpStatus !in 500..599) throw e }
+            try { return once(method, url, login, fields) } catch (e: LoungeException) { if (e.httpStatus != 429 && e.httpStatus !in 300..399 && e.httpStatus !in 500..599) throw e }
             Thread.sleep(wait)
         }
         return once(method, url, login, fields)
     }
 
-    private fun once(method: String, url: String, login: MalLogin?, fields: Map<String, String>?): JSONObject {
+    /** Höchstens eine Abfrage je [gap] Millisekunden, über alle Aufrufer hinweg. */
+    private fun pace() {
+        if (gap <= 0) return
+        val wait = synchronized(MyAnimeList) { val now = System.nanoTime() / 1_000_000; val at = maxOf(now, next); next = at + gap; at - now }
+        if (wait > 0) Thread.sleep(wait)
+    }
+
+    private fun once(method: String, url: String, login: MalLogin?, fields: Map<String, String>?, hops: Int = 0, cookies: String = ""): JSONObject {
+        pace()
         val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000; requestMethod = method; instanceFollowRedirects = false }
         try {
+            if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies)
             if (login != null) connection.setRequestProperty("Authorization", "Bearer ${login.access}")
             if (fields != null) {
                 connection.doOutput = true
@@ -101,13 +119,24 @@ class MyAnimeList(private val client: String, private val site: String = "https:
                 connection.outputStream.use { it.write(LoungeClient.form(fields).toByteArray()) }
             }
             val status = connection.responseCode
+            if (status in 300..399) {
+                // Nur innerhalb desselben Servers folgen, sonst ginge der Zugangsschlüssel an Fremde.
+                val from = URL(url); val to = connection.getHeaderField("Location")?.let { runCatching { URL(from, it) }.getOrNull() }
+                val same = to != null && to.protocol == from.protocol && to.host == from.host && to.port == from.port
+                if (same && hops < 3 && (method == "GET" || status == 307 || status == 308)) {
+                    val fresh = connection.headerFields.filterKeys { it.equals("Set-Cookie", true) }.values.flatten().map { it.substringBefore(';') }
+                    return once(method, to.toString(), login, fields, hops + 1, (listOf(cookies) + fresh).filter { it.isNotEmpty() }.joinToString("; "))
+                }
+                throw LoungeException("MyAnimeList antwortet mit $status" + (to?.let { ", Ziel ${it.host}${it.path}".take(80) } ?: ""), status)
+            }
             if (status != 200) throw LoungeException("MyAnimeList antwortet mit $status", status)
             return JSONObject(connection.inputStream.reader().use { it.readText() })
         } finally { connection.disconnect() }
     }
 
     companion object {
-        private const val FIELDS = "num_episodes,alternative_titles,start_date,media_type"
+        private const val FIELDS = "num_episodes,alternative_titles,start_date,media_type,status"
+        private var next = 0L
         const val REDIRECT = "betterstreaming://mal"
         fun secret(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(50).also(SecureRandom()::nextBytes))
     }

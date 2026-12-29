@@ -47,7 +47,7 @@ internal object Folds {
     }
 }
 
-/** Aufklappbarer Abschnitt. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man auch zugeklappt wissen sollte. */
+/** Aufklappbarer Abschnitt. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man zugeklappt wissen sollte. */
 @Composable
 internal fun Fold(key: String, label: String, note: String? = null, inner: Boolean = false, start: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val context = LocalContext.current
@@ -64,7 +64,7 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(label, style = if (inner) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
-                    note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    if (!open) note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
                 Icon(Icons.Default.ExpandMore, null, Modifier.rotate(turn))
             }

@@ -168,7 +168,7 @@ private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClo
 /** Was man auch bei zugeklapptem Abschnitt wissen sollte. */
 internal fun CrunchyUi.hint(): String? = when {
     !connected -> null
-    problem != null && signIn -> problem
+    problem != null -> problem
     plan.isNotEmpty() -> "Vorschau wartet auf dein Okay (${plan.size})"
     busy -> "Wird abgeglichen"
     open.isNotEmpty() -> "Zuordnung fehlt (${open.size})"

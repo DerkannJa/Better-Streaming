@@ -456,7 +456,7 @@ class StartTest {
     }
 
     /** Nachgebautes MyAnimeList mit veränderlichem Stand. */
-    private class FakeMal(val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
+    private class FakeMal(val refuse: (String) -> Boolean = { false }, val sent: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())) {
         val watched = java.util.concurrent.ConcurrentHashMap(mapOf(1 to 4, 2 to 0, 3 to 0))
         private val names = mapOf(1 to "Alpha", 2 to "Beta Final", 3 to "Alpha Part 2")
         private fun node(id: Int) = """{"id":$id,"title":"${names[id]}","num_episodes":12,"media_type":"tv","start_date":"2020-01-01"${if (watched[id]!! > 0) ""","my_list_status":{"status":"watching","num_episodes_watched":${watched[id]}}""" else ""}}"""
@@ -472,7 +472,8 @@ class StartTest {
                 "q=" in first -> """{"data":[{"node":${node(1)}},{"node":${node(2)}},{"node":${node(3)}}]}"""
                 else -> """{"data":[]}"""
             }.toByteArray()
-            c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray() + answer)
+            if (refuse(first)) c.getOutputStream().write("HTTP/1.1 307 X\r\nLocation: https://anderswo.example/login?x=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            else c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray() + answer)
         } } } }
         val url = "http://127.0.0.1:${server.localPort}"
     }
@@ -663,5 +664,26 @@ class StartTest {
             compose.onNodeWithText("Anmelden").performClick(); compose.waitForIdle()
             compose.onNodeWithText("myanimelist.net").assertExists()
         }
+    }
+
+    @Test fun `Eine abgelehnte Serie haelt den Abgleich nicht auf`() {
+        var refuse = { l: String -> "q=Kaputt" in l }
+        val mal = FakeMal({ refuse(it) }); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url, listOf(1)) }
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        fun row(season: String, series: String, episode: Int) = org.json.JSONObject().put("season", season).put("series", series).put("title", series).put("number", 1).put("episode", episode).put("played", "2026-12-01").put("watched", true)
+        app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().putString("profile", "P").putBoolean("agreed", true).commit()
+        var rows = listOf(row("K", "Kaputt", 2), row("A", "Alpha", 6)); var later = 0
+        val sync = CrunchySync(app, list, { CrunchyHistory("Q", org.json.JSONArray(rows), emptyMap()) }, later = { later++ }) { _, _ -> CrunchyHistory("P", org.json.JSONArray(rows), emptyMap()) }
+        sync.sync()
+        assertEquals(listOf("1 num_watched_episodes=6&status=watching"), mal.sent.toList()); assertEquals(listOf("K"), sync.ui.value.open.map { it.season })
+        assertTrue(sync.ui.value.problem, "Kaputt" in sync.ui.value.problem!! && "307, Ziel anderswo.example/login" in sync.ui.value.problem!!); assertFalse(sync.ui.value.signIn); assertTrue(sync.ui.value.last > 0); assertEquals(0, later)
+        // Lehnt MyAnimeList alles ab, ist Schluss, aber der Verlauf gilt nicht als gelesen.
+        val last = sync.ui.value.last; refuse = { "/anime" in it }; rows = (1..9).map { row("N$it", "Neu $it", 1) }; sync.sync()
+        assertTrue(sync.ui.value.problem!!, "15 Minuten" in sync.ui.value.problem!!); assertFalse(sync.ui.value.signIn); assertEquals(last, sync.ui.value.last); assertEquals(1, later); assertTrue(sync.ui.value.open.any { it.season == "K" })
+        sync.takeOver(CrunchyHistory("Q", org.json.JSONArray(), emptyMap())); until({ sync.ui.value }) { "später noch einmal" in sync.ui.value.problem.orEmpty() && !sync.ui.value.busy }; assertEquals(1, later)
+        // Danach geht es weiter, auch beim Schreiben Abgelehntes wird nachgeholt.
+        rows = listOf(row("B", "Beta Final", 12)); refuse = { it.startsWith("PUT") }; sync.sync(); assertTrue(sync.ui.value.open.any { it.season == "B" })
+        refuse = { false }; sync.sync(); assertEquals("2 num_watched_episodes=12&status=completed", mal.sent.last()); assertTrue(sync.ui.value.open.none { it.season == "B" }); assertNull(sync.ui.value.problem)
+        sync.disconnect(); list.disconnect(); mal.server.close()
     }
 }
