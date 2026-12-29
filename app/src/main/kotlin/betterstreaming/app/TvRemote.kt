@@ -7,6 +7,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.SystemClock
 import android.util.Log
 import betterstreaming.core.*
+import dadb.AdbException
 import dadb.AdbKeyPair
 import dadb.Dadb
 import java.io.File
@@ -300,7 +301,7 @@ class TvRemote(private val app: Context) {
         } catch (e: Exception) {
             Log.w("BetterStreaming", "Fernbedienung ${tv.title}", e)
             closeLine()
-            notify("${tv.title} nimmt keine Tasten an. Dort muss ADB-Debugging eingeschaltet und dieses Handy einmal bestätigt sein.")
+            notify(FireAccess.explain(tv.title, e))
         }
     }
     fun fireDone() = keys.execute(::closeLine)
@@ -382,6 +383,7 @@ class TvRemote(private val app: Context) {
                         return@let "${service.label} öffnet auf ${tv.title}"
                     }
                     check(tv.kind == Tv.Kind.DIAL && tv.type == "Fire TV") { "${tv.title}: ${service.label} geht dort nur über die App am Handy" }
+                    if (!prefs.getBoolean("adb:${tv.key}", false)) notify("${tv.title}: Falls dort eine Nachfrage erscheint, „Immer zulassen“ bestätigen")
                     when (fireTv(tv) { TvApps(it).open(service, url) }) {
                         TvApps.Result.TITLE -> "${service.label} öffnet auf ${tv.title}"
                         TvApps.Result.APP_ONLY -> if (url == null) "${service.label} öffnet auf ${tv.title}" else "${tv.title}: nur ${service.label} geöffnet, Titel dort suchen"
@@ -390,8 +392,7 @@ class TvRemote(private val app: Context) {
                 } } catch (e: Exception) {
                     Log.w("BetterStreaming", "Öffnen auf ${tv.title}", e)
                     anyFailed.incrementAndGet()
-                    if (e is IllegalStateException && e.message != null) e.message!!
-                    else "${tv.title}: Zugriff fehlt. Am Fire TV in den Entwickleroptionen ADB-Debugging einschalten und die Nachfrage bestätigen."
+                    FireAccess.explain(tv.title, e)
                 }
                 if (open.decrementAndGet() == 0) {
                     state.update { it.copy(opening = false) }
@@ -413,7 +414,10 @@ class TvRemote(private val app: Context) {
     internal fun <T> fireTv(tv: Tv, block: ((String) -> String) -> T): T {
         val host = java.net.URI(tv.address).host
         // Langes Zeitlimit: Beim ersten Mal wartet der Fire TV auf die Bestätigung mit der Fernbedienung.
-        return Dadb.create(host, 5555, adbKey(), 3_000, 45_000).use { adb -> block { adb.shell(it).allOutput } }.also { trusted(tv) }
+        fun run() = Dadb.create(host, 5555, adbKey(), 3_000, 45_000).use { adb -> block { adb.shell(it).allOutput } }
+        return try {
+            try { run() } catch (e: AdbException) { if (!FireAccess.again(e)) throw e; Thread.sleep(500); run() }
+        } catch (e: AdbException) { throw IllegalStateException(FireAccess.explain(tv.title, e), e) }.also { trusted(tv) }
     }
 
     /** Ohne frühere Freigabe würde schon eine Nachfrage am Fernseher aufgehen; geprüft wird per ADB deshalb nur danach. */

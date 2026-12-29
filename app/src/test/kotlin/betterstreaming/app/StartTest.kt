@@ -858,4 +858,27 @@ class StartTest {
             }
         }
     }
+
+    @Test fun `Fire TV nennt den wahren Grund`() {
+        val dir = java.nio.file.Files.createTempDirectory("adb").toFile(); val a = java.io.File(dir, "k"); val b = java.io.File(dir, "k.pub")
+        dadb.AdbKeyPair.generate(a, b); val key = dadb.AdbKeyPair.read(a, b)
+        fun fail(port: Int): Exception = try { dadb.Dadb.create("127.0.0.1", port, key, 1_000, 700).use { it.shell("true") }; error("ging durch") } catch (e: dadb.AdbException) { e }
+        fun answering(talk: (java.net.Socket) -> Unit): Exception = java.net.ServerSocket(0).use { server ->
+            kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) talk(server.accept()) } }; fail(server.localPort)
+        }
+        fun packet(command: String, arg: Int, data: ByteArray): ByteArray {
+            val c = java.nio.ByteBuffer.wrap(command.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+            return java.nio.ByteBuffer.allocate(24 + data.size).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(c).putInt(arg).putInt(4096).putInt(data.size).putInt(data.sumOf { it.toInt() and 255 }).putInt(c.inv()).put(data).array()
+        }
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        fail(closed).let { assertTrue(FireAccess.explain("TV", it), "ADB-Debugging ist aus" in FireAccess.explain("TV", it)); assertFalse(FireAccess.again(it)) }
+        val open = mutableListOf<java.net.Socket>()
+        answering { open += it }.let { assertTrue(FireAccess.explain("TV", it), "wartet auf deine Bestätigung" in FireAccess.explain("TV", it)); assertFalse(FireAccess.again(it)) }
+        answering { it.getInputStream().read(); it.close() }.let { assertTrue(FireAccess.explain("TV", it), "abgebrochen" in FireAccess.explain("TV", it)); assertTrue(FireAccess.again(it)) }
+        answering { open += it; repeat(3) { _ -> it.getOutputStream().write(packet("AUTH", 1, ByteArray(20))) } }.let { assertTrue(FireAccess.explain("TV", it), "abgelehnt" in FireAccess.explain("TV", it)); assertFalse(FireAccess.again(it)) }
+        answering { open += it; it.getOutputStream().write(packet("CNXN", 0x01000000, "device::ro.product.name=x;".toByteArray())) }.let { assertTrue(FireAccess.explain("TV", it), "zu altes Fire OS" in FireAccess.explain("TV", it)); assertFalse(FireAccess.again(it)) }
+        val far = dadb.AdbConnectException("Failed to connect to x", java.net.SocketTimeoutException()); assertTrue("selben WLAN" in FireAccess.explain("TV", far))
+        assertEquals("Netflix fehlt", FireAccess.explain("TV", IllegalStateException("Netflix fehlt")))
+        open.forEach { it.close() }; dir.deleteRecursively()
+    }
 }
