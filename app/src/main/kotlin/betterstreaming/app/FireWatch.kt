@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import betterstreaming.core.FireKeys.Key
 import betterstreaming.core.FirePlaying
 import betterstreaming.core.FirePlaying.State
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
@@ -47,6 +48,7 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
     val ui: StateFlow<FireUi?> = live.asStateFlow()
     private val bell = Channel<Unit>(Channel.CONFLATED)
     private var missed = 0
+    private val following = AtomicBoolean()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -61,6 +63,21 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
 
     /** Sofort nachsehen, etwa beim Öffnen der App. */
     fun wake() { bell.trySend(Unit) }
+
+    /** Zeigt beim Spulen laufend die Stelle, über eine eigene Leitung, damit die Tasten frei bleiben. */
+    internal fun follow(tv: Tv) {
+        if (live.value?.tv?.key != tv.key || !following.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                remote.fireTv(tv) { shell ->
+                    while (remote.holding) {
+                        FirePlaying.read(shell(FirePlaying.ASK))?.let { now -> live.value = FireUi(tv, now, SystemClock.elapsedRealtime()) }
+                        Thread.sleep(300)
+                    }
+                }
+            } catch (e: Exception) { Log.i("BetterStreaming", "Stelle beim Spulen: $e") } finally { following.set(false) }
+        }
+    }
 
     fun wakeSoon() { scope.launch { delay(900); wake() } }
 
@@ -227,4 +244,12 @@ internal fun holdable(onHold: (Boolean) -> Unit, onTap: () -> Unit): Holdable {
         try { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hold(true); awaitCancellation() } finally { hold(false); holding.value = false }
     }
     return remember { Holdable(source) { if (!holding.value) tap() } }
+}
+
+/** Titel und laufende Stelle für die Fernbedienung. */
+@Composable
+internal fun FirePosition(ui: FireUi) {
+    val position by produceState(ui.positionNow(), ui) { while (true) { value = ui.positionNow(); delay(500) } }
+    Text(ui.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+    position?.let { Text(clock(it), style = MaterialTheme.typography.headlineMedium) }
 }

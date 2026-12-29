@@ -19,7 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.FireKeys
 import betterstreaming.core.FireKeys.Key
 
@@ -85,12 +87,13 @@ internal fun RemoteButton(ui: RemoteUi, remote: TvRemote, button: @Composable ((
 @Composable
 internal fun RemoteSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     LaunchedEffect(Unit) { ui.fireTvs.firstOrNull()?.let(remote::fireReady) }
-    FireRemote(ui.fireTvs, remote::fireKey, remote::fireHold) { onClose(); remote.fireDone() }
+    val fire by (LocalContext.current.applicationContext as StreamingApp).fire.ui.collectAsStateWithLifecycle()
+    FireRemote(ui.fireTvs, remote::fireKey, remote::fireHold, fire) { onClose(); remote.fireDone() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onHold: (Tv, Key, Boolean) -> Unit = { _, _, _ -> }, onClose: () -> Unit): Unit = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onHold: (Tv, Key, Boolean) -> Unit = { _, _, _ -> }, fire: FireUi? = null, onClose: () -> Unit): Unit = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
     var chosen by remember { mutableStateOf(tvs.firstOrNull()) }
     var text by remember { mutableStateOf("") }
     val tv = chosen ?: return@ModalBottomSheet
@@ -102,6 +105,7 @@ internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit,
         Keys { K(Icons.Default.PowerSettingsNew, "Ein oder aus") { onKey(tv) { power() } }; K(Icons.Default.KeyboardArrowUp, "Hoch", { hold(Key.UP, it) }) { tap(Key.UP) }; K(Icons.Default.Menu, "Menü") { tap(Key.MENU) } }
         Keys { K(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Links", { hold(Key.LEFT, it) }) { tap(Key.LEFT) }; K(null, "OK") { tap(Key.OK) }; K(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Rechts", { hold(Key.RIGHT, it) }) { tap(Key.RIGHT) } }
         Keys { K(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { tap(Key.BACK) }; K(Icons.Default.KeyboardArrowDown, "Runter", { hold(Key.DOWN, it) }) { tap(Key.DOWN) }; K(Icons.Default.Home, "Startseite") { tap(Key.HOME) } }
+        fire?.takeIf { it.tv.key == tv.key }?.let { FirePosition(it) }
         Keys { K(Icons.Default.FastRewind, "Zurückspulen", { hold(Key.REWIND, it) }) { tap(Key.REWIND) }; K(Icons.Default.PlayArrow, "Wiedergabe oder Pause") { tap(Key.PLAY_PAUSE) }; K(Icons.Default.FastForward, "Vorspulen", { hold(Key.FORWARD, it) }) { tap(Key.FORWARD) } }
         val send = { if (text.isNotBlank()) { val now = text; onKey(tv) { type(now) }; text = "" } }
         OutlinedTextField(

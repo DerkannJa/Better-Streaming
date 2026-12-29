@@ -997,4 +997,13 @@ class StartTest {
         // Ein gewöhnlicher Link geht in der Seite auf.
         val link = ask()!!; shadowOf(link).webViewClient.onPageStarted(link, "https://example.com/redirect/5", null); assertNull(w.window.value); assertEquals(listOf("https://example.com/redirect/5"), links)
     }
+
+    @Test fun `Fernbedienung zeigt die Stelle`() {
+        val stick = Tv("Stick", Tv.Kind.DIAL, "http://10.0.0.9:8009/apps/YouTube", type = "Fire TV")
+        val ui = FireUi(stick, betterstreaming.core.FirePlaying(Service.CRUNCHYROLL, betterstreaming.core.FirePlaying.State.PAUSED, "Alpha", 754.0), 0)
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { FireRemote(listOf(stick), { _, _ -> }, fire = ui) {} } } }
+            compose.onNodeWithText("12:34").assertExists(); compose.onNodeWithText("Alpha").assertExists()
+        }
+    }
 }

@@ -322,6 +322,7 @@ class TvRemote(private val app: Context) {
         // Crunchyroll springt je Druck nur zehn Sekunden und kennt kein Halten.
         val taps = (key == FireKeys.Key.FORWARD || key == FireKeys.Key.REWIND) && fire?.ui?.value?.now?.service == Service.CRUNCHYROLL
         holding = on
+        if (on) fire?.follow(tv)
         fireKey(tv) { if (on) hold(key, taps) else release(key) }
         if (!on) fire?.wakeSoon()
     }
