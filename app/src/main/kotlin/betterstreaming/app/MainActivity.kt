@@ -257,6 +257,8 @@ internal const val WATCH_PAGE = """
 (() => {
   if (window.top !== window) return;
   let last = null;
+  // Die Kopfzeile lässt Berührungen durch: Nach dem Scrollen liegt dort Seiteninhalt. Belegt ist der Platz nur durch etwas Festes, z. B. ein Menü.
+  const covers = at => { for (let n = at; n && n.nodeType === 1; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') return true; return false; };
   const place = () => {
     const bar = document.getElementById('header-bar');
     if (!bar) return '48:true';
@@ -269,7 +271,7 @@ internal const val WATCH_PAGE = """
     let end = -1;
     if (bar.getBoundingClientRect().top > -1) for (const e of [48, 96]) {
       const at = document.elementFromPoint(innerWidth - e - 24, 24);
-      if (at && (at.id === 'app' || bar.contains(at)) && !at.closest('a[href], button, input, form')) { end = e; break; }
+      if (at && !(bar.contains(at) ? at.closest('a[href], button, input, form') : covers(at))) { end = e; break; }
     }
     return end + ':' + dark;
   };

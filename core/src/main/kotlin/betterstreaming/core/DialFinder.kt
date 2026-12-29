@@ -41,9 +41,11 @@ object DialFinder {
             if (connection.responseCode != 200) return null
             val apps = connection.getHeaderField("Application-URL") ?: return null
             val xml = connection.inputStream.use { it.readBytes() }
+            val maker = text(xml, "manufacturer").orEmpty()
+            if (isConsole(maker)) return null
             return Device(
                 text(xml, "friendlyName") ?: "Fernseher", apps.trimEnd('/') + "/YouTube",
-                typeOf(text(xml, "manufacturer").orEmpty()), text(xml, "UDN").orEmpty(),
+                typeOf(maker), text(xml, "UDN").orEmpty(),
             )
         } finally { connection.disconnect() }
     }
@@ -64,6 +66,9 @@ object DialFinder {
             return if (text(xml, "state") == "stopped") null else text(xml, "screenId")
         } finally { connection.disconnect() }
     }
+
+    /** Eine Xbox meldet sich auch im Standby als Empfänger, ist aber keiner, auf den hier gestreamt werden soll. Gilt für Hersteller und [Device.type]. */
+    fun isConsole(maker: String) = maker.startsWith("Microsoft", true)
 
     internal fun typeOf(manufacturer: String): String {
         val maker = manufacturer.trim().substringBefore(' ').trimEnd(',')

@@ -584,6 +584,7 @@ class TvRemote(private val app: Context) {
         val list = JSONArray(prefs.getString("tvs", "[]"))
         val tvs = (0 until list.length()).map { list.getJSONObject(it) }
             .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s"), it.optString("t", "Smart-TV"), it.optString("i"), it.optString("l")) }
+            .filterNot { DialFinder.isConsole(it.type) } // bis 0.3.47 gespeichert
         val keys = JSONArray(prefs.getString("selected", "[]"))
         val queue = JSONArray(prefs.getString("queue", "[]"))
         RemoteUi(
