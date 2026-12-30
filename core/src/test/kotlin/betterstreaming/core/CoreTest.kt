@@ -338,6 +338,18 @@ class CoreTest {
         assertFalse(tv("com.x").startYouTube())
     }
 
+    @Test fun `YouTube kommt aus dem Hintergrund nach vorn`() {
+        fun run(top: String): Pair<Boolean, Boolean> {
+            val sent = mutableListOf<String>()
+            val apps = TvApps({}) { c -> sent += c; when { c.startsWith("pm") -> "package:com.amazon.firetv.youtube"; "mWakefulness" in c -> "mWakefulness=Awake"; "ResumedActivity" in c -> top; c.startsWith("monkey") -> "Events injected: 1"; else -> "" } }
+            return apps.youTubeToFront() to sent.any { it.startsWith("monkey -p com.amazon.firetv.youtube") }
+        }
+        fun top(app: String) = "    mResumedActivity: ActivityRecord{1f2 u0 $app/.MainActivity t9}"
+        assertEquals(true to true, run(top("com.spocky.projengmenu")))
+        assertEquals(false to false, run(top("com.amazon.firetv.youtube")))
+        assertEquals(false to false, run(top("org.smarttube.stable")))
+    }
+
     @Test fun `Handy pendelt sich trotz Ladezeit auf den Fernseher ein`() {
         val sync = PhoneSync()
         var tv = 100.0; var phone = 90.0; var jumps = 0

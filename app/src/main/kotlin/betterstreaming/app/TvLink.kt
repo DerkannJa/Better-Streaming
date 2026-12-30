@@ -20,6 +20,8 @@ class TvLink(
     @Volatile var tv: Tv,
     deviceId: String,
     private val startByAdb: (Tv) -> Boolean,
+    /** Holt eine unsichtbar laufende YouTube-App nach vorn; true, wenn das nötig war. */
+    private val toFront: (Tv) -> Boolean,
     private val account: () -> Account?,
     private val onScreen: (String) -> Unit,
     private val onChange: (LinkState) -> Unit,
@@ -71,13 +73,23 @@ class TvLink(
     }
 
     fun play(link: YouTubeLink, mode: PlayMode, done: (Exception?) -> Unit) = run(done) {
-        prepare()
         val video = link.videoId
+        val now = mode == PlayMode.NOW || video == null
+        val moved = prepare(show = now)
         when {
-            mode == PlayMode.NOW || video == null -> client.play(link)
-            mode == PlayMode.NEXT -> client.playNext(video)
-            else -> client.enqueue(video)
+            now -> {
+                client.play(link)
+                // Frisch nach vorn geholt, überhört die TV-App den ersten Befehl manchmal.
+                if (moved && video != null && !shows(video)) client.play(link)
+            }
+            mode == PlayMode.NEXT -> client.playNext(video!!)
+            else -> client.enqueue(video!!)
         }
+    }
+
+    private fun shows(video: String): Boolean {
+        repeat(40) { if (client.state.videoId == video) return true; Thread.sleep(200) }
+        return false
     }
 
     fun control(done: (Exception?) -> Unit, action: LoungeClient.() -> Unit) = run(done) {
@@ -107,25 +119,42 @@ class TvLink(
         work.shutdown()
     }
 
-    private fun prepare() {
+    /** [show]: YouTube soll danach auch zu sehen sein. True, wenn es dafür erst nach vorn geholt wurde. */
+    private fun prepare(show: Boolean = false): Boolean {
         client.requireAccount()
+        var moved = false
         val id = when (tv.kind) {
             Tv.Kind.CODE -> tv.screenId
             Tv.Kind.CAST -> castScreen(launch = true) ?: error("YouTube startet auf ${tv.title} nicht")
-            Tv.Kind.DIAL -> dialScreen()
+            Tv.Kind.DIAL -> {
+                val running = runningScreen(DialFinder.Device(tv.name, tv.address))
+                moved = running != null && show && runCatching { toFront(tv) }.onFailure { Log.i(TAG, "Nach vorn holen: $it") }.getOrDefault(false)
+                if (moved) awaken(running!!) else running ?: dialScreen()
+            }
         }
         client.use(Screen(id, tv.name))
         if (!client.connected || client.accountChanged()) client.connect()
+        return moved
+    }
+
+    /** Die alte Verbindung hängt noch an der schlafenden App; danach neu verbinden. */
+    private fun awaken(old: String): String {
+        client.close()
+        Thread.sleep(2_500)
+        repeat(12) {
+            val id = runCatching { runningScreen(DialFinder.Device(tv.name, tv.address)) ?: old.takeIf(client::isOnline) }.getOrNull()
+            if (id != null) return id
+            Thread.sleep(1_000)
+        }
+        return old
     }
 
     private fun castScreen(launch: Boolean) =
         CastLauncher.screenId(tv.address.substringBeforeLast(':'), tv.address.substringAfterLast(':').toInt(), launch)
 
-    /** Reihenfolge: laufende App nutzen, sonst per DIAL starten, sonst per ADB. */
+    /** YouTube läuft noch nicht: per DIAL starten, sonst per ADB. */
     private fun dialScreen(): String {
         val device = DialFinder.Device(tv.name, tv.address)
-        runningScreen(device)?.let { return it }
-
         val code = UUID.randomUUID().toString()
         val status = DialFinder.launch(device, code)
         if (status in 200..201) {

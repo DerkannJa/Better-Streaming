@@ -250,6 +250,17 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
         return start(app)
     }
 
+    /**
+     * Holt YouTube nach vorn, wenn dort gerade etwas anderes offen ist. Nach der Starttaste läuft die App unsichtbar weiter
+     * und gilt bei YouTube noch als verbunden. True nur, wenn sie dafür geöffnet werden musste.
+     */
+    fun youTubeToFront(): Boolean {
+        wake()
+        val top = shell("dumpsys activity activities | grep -E 'ResumedActivity'").lines().firstOrNull { "ActivityRecord" in it }.orEmpty()
+        val front = Regex("""([A-Za-z0-9_.]+)/""").find(top)?.groupValues?.get(1).orEmpty()
+        return YOUTUBE.none { it in front } && startYouTube()
+    }
+
     private fun start(app: String) = listOf("LEANBACK_LAUNCHER", "LAUNCHER").any {
         "Events injected: 1" in shell("monkey -p $app -c android.intent.category.$it 1")
     }

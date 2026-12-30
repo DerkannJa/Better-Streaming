@@ -277,7 +277,8 @@ class TvRemote(private val app: Context) {
             links.getOrPut(key) {
                 // Jede Verbindung braucht eine eigene Kennung, sonst hält YouTube sie für dieselbe Fernbedienung.
                 val id = UUID.nameUUIDFromBytes("${deviceId()}/$key".toByteArray()).toString()
-                TvLink(tv, id, startByAdb = { fireTv(it) { shell -> TvApps(shell).startYouTube() } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
+                TvLink(tv, id, startByAdb = { fireTv(it) { shell -> TvApps(shell).startYouTube() } },
+                    toFront = { it.type == "Fire TV" && trusts(it) && fireTv(it) { shell -> TvApps(shell).youTubeToFront() } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
         }
     }
