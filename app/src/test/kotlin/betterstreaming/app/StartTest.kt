@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyChild
@@ -174,12 +175,76 @@ class StartTest {
         assertEquals("crunchyroll://episode/GABC1", betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/de/watch/GABC1/titel"))
         assertEquals("crunchyroll://series/GXYZ", betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/series/GXYZ"))
         assertNull(betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/history"))
-        val pm = shadowOf(app.packageManager); val cr = "com.crunchyroll.crunchyroid"
+        val pm = shadowOf(app.packageManager); val cr = "com.crunchyroll.crunchyroid"; val url = "https://www.crunchyroll.com/watch/GABC1"
         val name = android.content.ComponentName(cr, "$cr.Main"); pm.addActivityIfNotPresent(name)
         pm.addIntentFilterForActivity(name, android.content.IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-        assertTrue(PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, "https://www.crunchyroll.com/watch/GABC1")))
-        val sent = shadowOf(app as android.app.Application).nextStartedActivity
-        assertEquals("crunchyroll://episode/GABC1", sent.dataString); assertEquals(cr, sent.`package`); assertTrue(sent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        fun accept(scheme: String) = pm.addIntentFilterForActivity(name, android.content.IntentFilter(Intent.ACTION_VIEW).apply { addCategory(Intent.CATEGORY_DEFAULT); addCategory(Intent.CATEGORY_BROWSABLE); addDataScheme(scheme) })
+        fun started() = shadowOf(app as android.app.Application).nextStartedActivity
+        accept("crunchyroll"); accept("https")
+        assertEquals(listOf("episode", "watch", "web"), PhoneApps.Crunchyroll.ways(app, cr, url).map { it.first })
+        assertTrue(PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)))
+        val one = started(); assertTrue(one.dataString!!.startsWith("crunchyroll://episode/GABC1?bs=")); assertEquals(cr, one.`package`)
+        assertEquals("darf die App nicht neu beginnen", 0, one.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); assertFalse("gleicher Link käme nicht an", one.filterEquals(started()))
+        // „Anderer Weg“ gilt ab dann.
+        PhoneApps.Crunchyroll.again(app, url, "web"); assertTrue(started().dataString!!.startsWith("$url?bs="))
+        PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); assertTrue(started().dataString!!.startsWith("$url?bs="))
+    }
+
+    @Test fun `Teilstuecke eines Streams zaehlen nicht als Video`() {
+        fun v(u: String) = betterstreaming.core.WebVideo(u, "https://x.com/a/status/1", "t")
+        val hls = "https://video.twimg.com/amplify_video/1234567890123456/pl/a.m3u8"; val piece = "https://video.twimg.com/amplify_video/1234567890123456/vid/avc1/0/0/x.mp4"
+        val finds = Finds({ if ("klein" in it.url) 826 else if ("/vid/" in it.url) 900_000 else 50_000_000 }) { emptyList() }
+        finds.add(v(hls)); finds.add(v(piece)); assertEquals(listOf(hls), finds.videos.value.map { it.url })
+        finds.clear(); finds.add(v(piece)); finds.add(v(hls)); assertEquals(listOf(hls), finds.videos.value.map { it.url })
+        finds.add(v("https://b.c/klein.mp4")); assertEquals(1, finds.videos.value.size)
+        val film = "https://video.twimg.com/film.mp4"; finds.add(v(film)); assertEquals("ein ganzer Film bleibt", listOf(film, hls), finds.videos.value.map { it.url }); finds.clear(); finds.add(v(hls))
+        val gif = "https://video.twimg.com/tweet_video/G.mp4"; finds.add(v(gif), element = true); assertEquals(listOf(gif, hls), finds.videos.value.map { it.url })
+        val other = "https://video.twimg.com/amplify_video/9999999999999999/pl/b.m3u8"; finds.add(v(other))
+        finds.prefer("https://pbs.twimg.com/amplify_video_thumb/1234567890123456/img/p.jpg"); assertEquals(hls, finds.videos.value.first().url)
+    }
+
+    @Test fun `Eigene Seiten in der Schnellauswahl`() {
+        val marks = Bookmarks(app); assertEquals(SITES.size, marks.all.size)
+        val mine = Bookmark("Anime", "https://a.b/"); marks.save(Bookmark("", ""), mine); assertEquals(mine, Bookmarks(app).all.last())
+        marks.save(mine, mine.copy(name = "Serien")); assertEquals(SITES.size + 1, marks.all.size); assertEquals("Serien", marks.all.last().name)
+        marks.save(Bookmark("", ""), Bookmark("Doppelt", mine.url)); assertEquals(SITES.size + 1, marks.all.size)
+        marks.remove(marks.all.last()); marks.remove(marks.all.first()); assertEquals("X", Bookmarks(app).all.first().name)
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { BookmarkDialog(Bookmark("", ""), marks) {} } } }
+            compose.onNodeWithText("Speichern").assertIsNotEnabled()
+            compose.onNodeWithText("Name").performTextInput("Test"); compose.onNodeWithText("Adresse").performTextInput("test.de"); compose.onNodeWithText("Speichern").performClick()
+            compose.waitForIdle(); assertEquals(Bookmark("Test", "https://test.de"), marks.all.last())
+        }
+    }
+
+    /** Aufgebaut wie bei X: Übersicht, Bild und Ton getrennt, Teilstücke mit eigenem Anfang. */
+    @Test fun `Handy-Player liest einen Stream ueber die Weitergabe`() {
+        val dir = java.io.File(javaClass.getResource("/stream/master.m3u8")!!.toURI()).parentFile
+        val server = java.net.ServerSocket(0)
+        kotlin.concurrent.thread(isDaemon = true) { while (!server.isClosed) runCatching { val c = server.accept(); kotlin.concurrent.thread(isDaemon = true) { c.use {
+            val name = it.getInputStream().bufferedReader().readLine().split(' ')[1].substringAfterLast('/'); val body = java.io.File(dir, name).readBytes()
+            it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
+        } } } }
+        betterstreaming.core.Relay({ _, _ -> emptyMap() }) { true }.use { relay ->
+            fun open(name: String): String {
+                val video = betterstreaming.core.WebVideo("http://127.0.0.1:${server.localPort}/$name", "https://x.com/", "t")
+                val player = androidx.media3.exoplayer.ExoPlayer.Builder(app).build()
+                var end = ""
+                player.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) { end = error.errorCodeName }
+                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { if (player.duration > 0) end = "${player.duration / 1000}s" }
+                })
+                player.setMediaItem(phoneItem(video, relay.address(video, "127.0.0.1"))); player.prepare()
+                val stop = System.currentTimeMillis() + 10_000
+                while (end.isEmpty() && System.currentTimeMillis() < stop) { shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(20) }
+                player.release(); return end
+            }
+            assertEquals("6s", open("master.m3u8"))
+            // So scheiterte 0.3.51 bei X: Der bloße Anfang ist kein Video, deshalb sortiert Finds ihn aus.
+            assertEquals("ERROR_CODE_PARSING_CONTAINER_MALFORMED", open("init0.mp4"))
+        }
+        server.close()
     }
 
     @Test fun `Update installiert sich nur wenn es nicht stoert`() {

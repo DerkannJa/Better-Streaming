@@ -21,7 +21,8 @@ Ziele: Fire TV, Chromecast und LG.
 - Standardgeräte (Stern in der Auswahl): Was einmal gewählt wurde, bekommt den Stern von selbst. Beim Öffnen wählt sich das einzige eingeschaltete Standardgerät selbst; bei keinem oder mehreren fragt die App beim ersten Abspielen. Eine Wahl von Hand gilt, bis die App 15 Minuten weg war; läuft schon etwas, wechselt nichts. Am Gerät noch ungeprüft. Fremde Geräte lassen sich über den Stift ausblenden.
 - Werbeblocker im Web-Tab: Adresslisten von HaGeZi (Pop-Up Ads, Light), täglich geladen; dazu gesperrte Werbefenster und Weiterleitungen, solange kein sichtbarer Link angetippt wurde. Je Seite über den Schild abschaltbar.
 - YouTube-Links aus anderen Apps öffnen sich hier, nach einmaliger Freigabe in Android (Anleitung in der Geräteauswahl).
-- Crunchyroll am Handy bekommt den eigenen Link der App (`crunchyroll://episode/…`). Vergisst sie die Folge bei der Profilwahl, startet eine Meldung sie erneut. Am Gerät noch ungeprüft.
+- Crunchyroll am Handy: probiert die Links, die die installierte App laut Android annimmt (`crunchyroll://episode/…`, `crunchyroll://watch/…`, Webadresse). Nie mit CLEAR_TASK, sonst beginnt sie von vorn; jeder Link trägt einen einmaligen Zusatz, sonst holt Android sie nur nach vorn. Eine Meldung bietet „Noch einmal“ und „Anderer Weg“ an, der gewählte Weg gilt künftig. Welcher klappt, ist noch offen.
+- Web-Tab: Ladebalken ab dem Antippen, Abbruch nach 30 Sekunden mit „Noch einmal laden“, eigene Seiten in der Schnellauswahl.
 - Teilen: Links aus YouTube und den fünf Diensten.
 - Steuerung bei YouTube: Sperrbildschirm mit Lautstärke, Warteschlange (nur was über die App vorgemerkt wurde), Tempo, Untertitel, Einschlaftimer, Sponsorblöcke (SponsorBlock, gefragt wird nur mit dem Anfang der Prüfsumme).
 - Ist am Fire TV der Launcher Projectivy installiert, meldet die App neue Versionen und installiert sie auf Knopfdruck (GitHub-Releases von `spocky/miproja1`).

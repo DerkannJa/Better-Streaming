@@ -232,7 +232,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
         Column(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) {
             // Quer gehalten füllt das Video das Handy.
             if (phonePlays) PhonePlayer(ui.shown, remote::report, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9))
-            webUi.video?.let { v -> if (local != null) PhoneVideo(v, local, remote::report, { app.webCast.stop() }, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9)) }
+            webUi.video?.let { v -> if (local != null) PhoneVideo(v, local, app.webCast::failed, { app.webCast.stop() }, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9)) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 // Bleibt beim Seitenwechsel bestehen, damit YouTube nicht neu lädt.
                 var bare by remember { mutableStateOf(!pageScripts) }

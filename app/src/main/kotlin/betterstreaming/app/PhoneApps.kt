@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,9 +8,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
+import android.widget.Toast
 import betterstreaming.core.Service
 import betterstreaming.core.crunchyrollLink
 
@@ -21,39 +23,85 @@ data class PhoneLink(val service: Service, val url: String? = null) {
 
 /** Öffnet die installierte App eines Dienstes statt seiner Webseite. */
 object PhoneApps {
-    fun open(context: Context, link: PhoneLink): Boolean {
+    private fun find(context: Context, service: Service): String? {
         val packages = context.packageManager
-        val installed = packages.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .associate { it.activityInfo.packageName to it.loadLabel(packages).toString() }
-        val app = link.service.phoneApp(installed)
-        // Die Crunchyroll-App versteht nur eigene Links. Ohne Neubeginn käme sie bloß nach vorn, ohne den Link zu lesen.
-        val own = link.url?.takeIf { link.service == Service.CRUNCHYROLL }?.let(::crunchyrollLink)?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)).setPackage(app).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+        return service.phoneApp(packages.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).associate { it.activityInfo.packageName to it.loadLabel(packages).toString() })
+    }
+
+    fun open(context: Context, link: PhoneLink): Boolean {
+        val app = find(context, link.service)
+        if (app != null && link.service == Service.CRUNCHYROLL && link.url != null && crunchyrollLink(link.url) != null) return Crunchyroll.open(context, app, link.url)
         val page = link.url?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)).addCategory(Intent.CATEGORY_BROWSABLE) }
         // Kennt die App den Link nicht, geht wenigstens sie selbst auf; der Browser ist nur ohne App dran.
-        val open = listOfNotNull(
-            own.takeIf { app != null },
-            app?.let { page?.let { p -> Intent(p).setPackage(app) } }, app?.let(packages::getLaunchIntentForPackage),
+        return listOfNotNull(
+            app?.let { page?.let { p -> Intent(p).setPackage(app) } }, app?.let(context.packageManager::getLaunchIntentForPackage),
             page.takeIf { app == null }, Intent(Intent.ACTION_VIEW, Uri.parse(link.service.home)).takeIf { app == null },
         ).any { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
-        if (open && own != null && app != null) askAgain(context.applicationContext, own)
-        return open
     }
 
-    private var lastAt = 0L
+    /**
+     * Crunchyroll sagt nirgends, welche Links die Handy-App annimmt, und vergisst die Folge bei der Profilwahl.
+     * Deshalb bietet eine Meldung kurz danach an, sie noch einmal oder auf einem anderen Weg zu starten. Der zuletzt gewählte Weg gilt künftig zuerst.
+     */
+    object Crunchyroll {
+        private const val CHANNEL = "Folge starten"
+        private const val NOTE = 79
 
-    /** Frisch gestartet fragt Crunchyroll erst nach dem Profil und vergisst dabei die Folge. Ein Tipp auf die Meldung holt sie zurück. */
-    private fun askAgain(app: Context, link: Intent) {
-        val now = SystemClock.elapsedRealtime()
-        val fresh = lastAt == 0L || now - lastAt > 10 * 60_000L
-        lastAt = now
-        if (!fresh || !Updates.mayNotify(app)) return
-        val manager = app.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_HIGH))
-        val start = PendingIntent.getActivity(app, 79, link, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val note = Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_play).setContentTitle("Profil gewählt? Folge starten")
-            .setContentText("Nur nötig, wenn Crunchyroll auf der Startseite stehen bleibt.").setContentIntent(start).setAutoCancel(true).setTimeoutAfter(120_000).build()
-        Handler(Looper.getMainLooper()).postDelayed({ manager.notify(79, note) }, 3_000)
+        /** Die Wege, die die installierte App laut Android annimmt. */
+        internal fun ways(context: Context, app: String, url: String): List<Pair<String, Intent>> {
+            val own = crunchyrollLink(url) ?: return emptyList()
+            return listOf("episode" to own, "watch" to own.replace("://episode/", "://watch/"), "web" to url).distinctBy { it.second }
+                // Der Zusatz macht jeden Link einmalig: Einen, mit dem sie schon gestartet ist, holt Android nur nach vorn, ohne ihn zuzustellen.
+                .map { (name, link) -> name to Intent(Intent.ACTION_VIEW, Uri.parse(link).buildUpon().appendQueryParameter("bs", System.nanoTime().toString()).build()).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app) }
+                .filter { context.packageManager.queryIntentActivities(it.second, 0).isNotEmpty() }
+        }
+
+        /** [way]: ausdrücklich gewählter Weg. */
+        fun open(context: Context, app: String, url: String, way: String? = null): Boolean {
+            val prefs = context.getSharedPreferences("crunchyweg", Context.MODE_PRIVATE)
+            if (way != null) prefs.edit().putString("weg", way).apply()
+            val ways = ways(context, app, url)
+            val first = way ?: prefs.getString("weg", null)
+            val order = ways.sortedByDescending { it.first == first }
+            val used = order.firstOrNull { (_, intent) -> runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+            if (used == null) {
+                Toast.makeText(context.applicationContext, "Crunchyroll nimmt keine Links an, bitte die Folge dort selbst öffnen", Toast.LENGTH_LONG).show()
+                return runCatching { context.startActivity(context.packageManager.getLaunchIntentForPackage(app)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+            }
+            val at = ways.indexOfFirst { it.first == used.first }
+            offer(context.applicationContext, url, used.first, ways[(at + 1) % ways.size].first)
+            return true
+        }
+
+        private fun offer(app: Context, url: String, used: String, other: String) {
+            if (!Updates.mayNotify(app)) return
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_HIGH))
+            fun start(way: String) = PendingIntent.getActivity(
+                app, way.hashCode(), Intent(app, CrunchyrollActivity::class.java).setData(Uri.parse(url)).putExtra(CrunchyrollActivity.WAY, way).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val note = Notification.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_play).setContentTitle("Crunchyroll: Folge läuft nicht?")
+                .setContentText("Erst Profil wählen, dann hier tippen.").setContentIntent(start(used)).setAutoCancel(true).setTimeoutAfter(180_000)
+                .addAction(Notification.Action.Builder(null, "Noch einmal", start(used)).build())
+            if (other != used) note.addAction(Notification.Action.Builder(null, "Anderer Weg", start(other)).build())
+            Handler(Looper.getMainLooper()).postDelayed({ manager.notify(NOTE, note.build()) }, 3_000)
+        }
+
+        internal fun again(context: Context, url: String, way: String?) {
+            context.getSystemService(NotificationManager::class.java).cancel(NOTE)
+            find(context, Service.CRUNCHYROLL)?.let { open(context, it, url, way) }
+        }
+    }
+}
+
+/** Ohne Oberfläche: startet die Folge aus der Meldung heraus. */
+class CrunchyrollActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        intent.dataString?.let { PhoneApps.Crunchyroll.again(this, it, intent.getStringExtra(WAY)) }
+        finish()
     }
 
-    private const val CHANNEL = "Folge starten"
+    companion object { const val WAY = "weg" }
 }

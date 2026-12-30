@@ -51,6 +51,10 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
     }
 
     fun inspect(video: WebVideo) = relay.inspect(video)
+    fun size(video: WebVideo) = relay.size(video)
+
+    /** Das Handy kann das Video nicht abspielen. Der Player geht zu, auf der Seite läuft es weiter. */
+    fun failed(why: String) { stop(); remote.report("Dieses Video geht nur auf der Seite selbst, tippe es dort an ($why)") }
 
     @Synchronized
     fun play(video: WebVideo) {

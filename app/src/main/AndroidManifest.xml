@@ -59,6 +59,7 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity android:name=".CrunchyrollActivity" android:exported="false" android:theme="@style/Theme.Streaming.Overlay" android:excludeFromRecents="true" android:taskAffinity="" />
         <service android:name=".WebCastService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".FireService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".PlayerService" android:exported="false" android:foregroundServiceType="mediaPlayback" />

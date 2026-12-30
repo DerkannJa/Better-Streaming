@@ -32,6 +32,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import betterstreaming.core.WebVideo
 
+internal fun phoneItem(video: WebVideo, address: String) = MediaItem.Builder().setUri(address).apply { if (video.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+
 /** Webvideo auf dem Handy selbst, mit Zeitstrahl und Sprüngen des Players. Geht die App zu, pausiert es. */
 @Composable
 fun PhoneVideo(video: WebVideo, address: String, onProblem: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
@@ -42,9 +44,9 @@ fun PhoneVideo(video: WebVideo, address: String, onProblem: (String) -> Unit, on
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) = problem("Das Handy kann dieses Video nicht abspielen (${error.errorCodeName})")
+                override fun onPlayerError(error: PlaybackException) = problem(error.errorCodeName.removePrefix("ERROR_CODE_"))
             })
-            setMediaItem(MediaItem.Builder().setUri(address).apply { if (video.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build())
+            setMediaItem(phoneItem(video, address))
             prepare()
             play()
         }

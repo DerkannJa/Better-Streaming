@@ -74,6 +74,11 @@ class Relay(private val headers: (url: String, page: String) -> Map<String, Stri
         return Playlist(parts, first != null && "#EXT-X-MAP" in read(first))
     }
 
+    /** Größe in Bytes oder null, wenn die Seite sie nicht nennt. */
+    fun size(video: WebVideo): Long? = fetch(video.url, video.page, "bytes=0-1").let { c ->
+        try { c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: c.contentLengthLong.takeIf { c.responseCode == 200 && it > 0 } } finally { c.disconnect() }
+    }
+
     private fun rewriteFirst(base: String, lines: List<String>) = lines.firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.let { URI(base).resolve(it.trim()).toString() }
 
     private fun serve(socket: Socket) {

@@ -22,10 +22,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -45,24 +47,48 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
-/** Sammelt die Videos einer Seite: das zuletzt gestartete zuerst, einzelne Qualitäten eines Streams zählen nicht extra. */
-internal class Finds(private val parts: (WebVideo) -> List<String>) {
+/**
+ * Sammelt die Videos einer Seite: das zuletzt gestartete zuerst. Einzelne Qualitäten und Teilstücke eines Streams zählen nicht extra.
+ * [size]: Größe in Bytes, um den bloßen Anfang eines zerlegten Videos zu erkennen.
+ */
+internal class Finds(private val size: (WebVideo) -> Long? = { null }, private val parts: (WebVideo) -> List<String>) {
     private val list = MutableStateFlow(emptyList<WebVideo>())
     val videos = list.asStateFlow()
     private val hidden = ConcurrentHashMap.newKeySet<String>()
     private val known = ConcurrentHashMap.newKeySet<String>()
+    /** Was die Seite selbst als ganzes Video einbindet. */
+    private val whole = ConcurrentHashMap.newKeySet<String>()
+    private val sizes = ConcurrentHashMap<String, Long>()
+    @Volatile private var wanted = emptyList<String>()
 
-    fun clear() { list.value = emptyList(); hidden.clear(); known.clear() }
+    fun clear() { list.value = emptyList(); hidden.clear(); known.clear(); whole.clear(); sizes.clear(); wanted = emptyList() }
 
-    /** Blockiert bei Streams kurz, weil die Übersicht gelesen wird. */
-    fun add(video: WebVideo, playing: Boolean = false) {
+    /** Kennnummern aus dem Vorschaubild des angetippten Videos. Bei X stehen sie auch in dessen Adresse, so kommt nicht das Nachbarvideo dran. */
+    fun prefer(poster: String) { wanted = NUMBER.findAll(poster).map { it.value }.toList(); list.update(::sorted) }
+
+    private fun sorted(all: List<WebVideo>) = if (wanted.isEmpty()) all else all.sortedByDescending { v -> wanted.any { it in v.url } }
+
+    /** Blockiert kurz, weil die Übersicht oder die Größe gelesen wird. [element]: Die Adresse steht direkt am Player der Seite. */
+    fun add(video: WebVideo, playing: Boolean = false, element: Boolean = false) {
         if (!WebVideo.matches(video.url)) return
-        if (known.add(video.url)) {
+        val certain = element && whole.add(video.url)
+        if (known.add(video.url) || certain) {
             if (video.hls) runCatching { parts(video) }.getOrNull()?.let { found -> hidden += found; list.update { old -> old.filter { it.url !in hidden } } }
             if (video.url in hidden) return
-            list.update { old -> if (old.any { it.url == video.url }) old else listOf(video) + old }
-        } else if (playing) list.update { old -> old.firstOrNull { it.url == video.url }?.let { listOf(it) + (old - it) } ?: old }
+            if (video.hls) list.update { old -> old.filterNot { piece(it, video) } }
+            else if (!element) {
+                sizes[video.url] = runCatching { size(video) }.getOrNull() ?: Long.MAX_VALUE
+                if (sizes.getValue(video.url) < SMALL || list.value.any { piece(video, it) }) return
+            }
+            list.update { old -> if (old.any { it.url == video.url }) old else sorted(listOf(video) + old) }
+        }
+        if (playing) list.update { old -> old.firstOrNull { it.url == video.url }?.let { sorted(listOf(it) + (old - it)) } ?: old }
     }
+
+    private fun piece(video: WebVideo, stream: WebVideo) = !video.hls && stream.hls && video.url !in whole && (sizes[video.url] ?: Long.MAX_VALUE) < PIECE &&
+        Uri.parse(video.url).host == Uri.parse(stream.url).host
+
+    private companion object { const val SMALL = 200_000L; const val PIECE = 3_000_000L; val NUMBER = Regex("""\d{12,}""") }
 }
 
 /** Erkennt Seiten, die „Zurück“ durch eine Weiterleitung sofort wieder aufheben. */
@@ -84,7 +110,7 @@ private class PageName {
 /** Meldet Videos aus der Seite und ihren Rahmen. Was ohne Tipp losläuft, wird angehalten. */
 internal const val FIND_VIDEOS = """
 (() => {
-  const tell = (v, playing, tap) => webcast.postMessage(JSON.stringify({ url: v.currentSrc || v.src || '', playing, tap: !!tap, title: document.title }));
+  const tell = (v, playing, tap) => webcast.postMessage(JSON.stringify({ url: v.currentSrc || v.src || '', playing, tap: !!tap, poster: v.poster || '', title: document.title }));
   // Nur ein sichtbar angetippter Link darf auf eine andere Seite führen, keine unsichtbare Fläche über dem Video.
   document.addEventListener('click', e => {
     const a = e.isTrusted && e.composedPath().find(n => n.tagName === 'A' && n.href);
@@ -108,7 +134,7 @@ internal const val FIND_VIDEOS = """
 })();
 """
 
-private val SITES = listOf("TikTok" to "https://www.tiktok.com/", "X" to "https://x.com/", "Instagram" to "https://www.instagram.com/", "ARD" to "https://www.ardmediathek.de/", "ZDF" to "https://www.zdf.de/", "Arte" to "https://www.arte.tv/de/")
+internal val SITES = listOf("TikTok" to "https://www.tiktok.com/", "X" to "https://x.com/", "Instagram" to "https://www.instagram.com/", "ARD" to "https://www.ardmediathek.de/", "ZDF" to "https://www.zdf.de/", "Arte" to "https://www.arte.tv/de/")
 
 /** Adresse oder Suchbegriff. */
 internal fun address(text: String): String {
@@ -133,12 +159,22 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     val ui by remote.ui.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val youtube by rememberUpdatedState(onYouTube)
-    val finds = remember { Finds { cast.inspect(it).parts } }
+    val finds = remember { Finds(cast::size) { cast.inspect(it).parts } }
     val videos by finds.videos.collectAsStateWithLifecycle()
     val frames = remember { mutableListOf<JavaScriptReplyProxy>() }
     var text by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var arrived by remember { mutableStateOf(false) } // Es ist etwas von der Seite zu sehen.
+    var attempt by remember { mutableIntStateOf(0) }
+    var slow by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<Bookmark?>(null) }
+    var typing by remember { mutableStateOf(false) }
+    val marks = remember { Bookmarks(context) }
+    // Android meldet eine Seite erst, wenn sie antwortet. Der Balken soll sofort beim Antippen da sein.
+    fun begin() { loading = true; progress = 0; arrived = false; slow = false; failed = null; attempt++ }
     var canGoBack by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf<SharedPage?>(null) }
@@ -156,7 +192,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     fun follow(from: String, url: String, window: Boolean) {
         scope.launch {
             delay(200)
-            if (leaving.allowed(from, url, byItself = false, now())) main[0]?.loadUrl(url)
+            if (leaving.allowed(from, url, byItself = false, now())) { begin(); main[0]?.loadUrl(url) }
             else if (!window) remote.report("Weiterleitung zu ${Uri.parse(url).host} blockiert")
         }
     }
@@ -185,19 +221,21 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                     finds.videos.value.firstOrNull()?.takeIf { it.url != playing.url }?.let { change[0](it) } ?: cast.stop()
                 }
             }
-            fun found(url: String, playing: Boolean) { val now = WebVideo(url, page, title.ifBlank { Uri.parse(page).host ?: "Webvideo" }); scope.launch(Dispatchers.IO) { finds.add(now, playing) } }
+            fun found(url: String, playing: Boolean, element: Boolean = false) { val now = WebVideo(url, page, title.ifBlank { Uri.parse(page).host ?: "Webvideo" }); scope.launch(Dispatchers.IO) { finds.add(now, playing, element) } }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addWebMessageListener(this, "webcast", setOf("*")) { _, message, _, _, reply ->
                     if (reply !in frames) frames += reply
                     val data = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
                     data.optString("link").takeIf { it.isNotEmpty() }?.let { leaving.tapped(it, now()) }
                     val url = data.optString("url")
-                    if (WebVideo.matches(url)) found(url, data.optBoolean("playing"))
+                    if (WebVideo.matches(url)) found(url, data.optBoolean("playing"), element = true)
+                    if (data.optBoolean("playing")) data.optString("poster").takeIf { it.isNotEmpty() }?.let(finds::prefer)
                     if (data.optBoolean("tap")) onTap()
                 }
                 WebViewCompat.addDocumentStartJavaScript(this, FIND_VIDEOS, setOf("*"))
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, now: Int) { progress = now }
                 override fun onReceivedTitle(view: WebView, now: String?) { title = now.orEmpty() }
                 override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message) = signIn.open(isUserGesture, resultMsg)
             }
@@ -207,7 +245,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                     if (!request.isForMainFrame) return false
                     YouTubeLink.parse(request.url.toString())?.takeIf { it.videoId != null }?.let { youtube(it); return true }
                     val url = request.url.toString()
-                    if (!blocking || leaving.allowed(page, url, byItself = request.isRedirect || !request.hasGesture(), now())) return false
+                    if (!blocking || leaving.allowed(page, url, byItself = request.isRedirect || !request.hasGesture(), now())) { if (!loading) begin(); return false }
                     follow(page, url, window = false)
                     return true
                 }
@@ -220,8 +258,13 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                     return null
                 }
 
-                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; blocking = ads.active(url); text = if (url == "about:blank") "" else url; loading = true; frames.clear(); finds.clear() }
+                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; blocking = ads.active(url); text = if (url == "about:blank") "" else url; if (url != "about:blank") loading = true; frames.clear(); finds.clear() }
+                override fun onPageCommitVisible(view: WebView, url: String) { arrived = true; slow = false }
                 override fun onPageFinished(view: WebView, url: String) { loading = false }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame || "ABORTED" in error.description) return
+                    loading = false; failed = pageProblem(error.errorCode, request.url.host.orEmpty())
+                }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     if (url == "about:blank") return
                     if (fresh[0]) { fresh[0] = false; view.clearHistory() }
@@ -230,8 +273,8 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             }
         }
     }
-    fun leave() { signIn.close(); opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
-    fun open(url: String) { if (!opened) fresh[0] = true; signIn.close(); opened = true; focus.clearFocus(); leaving.opened(now()); web.loadUrl(url) }
+    fun leave() { loading = false; slow = false; failed = null; attempt++; signIn.close(); opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
+    fun open(url: String) { if (!opened) fresh[0] = true; signIn.close(); opened = true; focus.clearFocus(); leaving.opened(now()); begin(); web.loadUrl(url) }
     fun send(video: WebVideo) {
         waiting = null; choosing = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage("pause") } }
@@ -242,6 +285,10 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     LaunchedEffect(visible) { if (visible) ads.prepare() }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
+    LaunchedEffect(attempt) {
+        delay(8_000); slow = loading && !arrived
+        delay(22_000); if (loading && !arrived) { web.stopLoading(); loading = false; slow = false; failed = pageProblem(WebViewClient.ERROR_TIMEOUT, Uri.parse(text).host.orEmpty()) }
+    }
     LaunchedEffect(home) { if (home > 0) leave() }
     val ready = ui.ready && !ui.detecting
     LaunchedEffect(waiting, ui.ready, ui.detecting) { if (waiting != null && !ui.ready && !ui.detecting) onPick() }
@@ -258,21 +305,30 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
         Row(Modifier.padding(start = if (opened) 4.dp else 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (opened) IconButton(::leave) { Icon(Icons.Default.Home, "Seite schließen") }
             OutlinedTextField(
-                if (text == "about:blank") "" else text, { text = it }, Modifier.weight(1f), singleLine = true, label = { Text("Adresse oder Suche") },
-                trailingIcon = { if (text.isNotEmpty()) IconButton({ text = "" }) { Icon(Icons.Default.Clear, "Eingabe löschen") } },
+                if (text == "about:blank") "" else text, { text = it }, Modifier.weight(1f).onFocusChanged { typing = it.isFocused }, singleLine = true, label = { Text("Adresse oder Suche") },
+                trailingIcon = { if (opened && !typing) IconButton({ saving = Bookmark(web.title.orEmpty().ifBlank { Uri.parse(text).host.orEmpty() }.take(40), web.url ?: text) }) { Icon(if (marks.has(text)) Icons.Default.Bookmark else Icons.Default.BookmarkAdd, "Seite zur Schnellauswahl") } else if (text.isNotEmpty()) IconButton({ text = "" }) { Icon(Icons.Default.Clear, "Eingabe löschen") } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (text.isNotBlank()) { reading = false; open(address(text)) } },
             )
             if (opened) IconToggleButton(blocking, {
                 blocking = it
                 ads.setActive(web.url.orEmpty(), it)
                 remote.report(if (it) "Werbeblocker an" else "Werbeblocker für diese Seite aus")
-                leaving.opened(now()); web.reload()
+                leaving.opened(now()); begin(); web.reload()
             }) { Icon(if (blocking) Icons.Default.Shield else Icons.Default.RemoveModerator, if (blocking) "Werbeblocker an" else "Werbeblocker aus") }
             CastButton(ui, onClick = onPick)
         }
-        if (loading && opened) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading && opened) LinearProgressIndicator({ progress.coerceIn(8, 100) / 100f }, Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {})
+        if (slow && opened) Text("Die Seite antwortet noch nicht …", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (opened) AndroidView({ (web.parent as? ViewGroup)?.removeView(web); web }, Modifier.fillMaxSize().clipToBounds()) else Start(::open)
+            if (opened) AndroidView({ (web.parent as? ViewGroup)?.removeView(web); web }, Modifier.fillMaxSize().clipToBounds()) else Start(marks, ::open)
+            failed?.takeIf { opened }?.let { why ->
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                        Text(why, textAlign = TextAlign.Center)
+                        Button({ open(text) }, Modifier.height(48.dp)) { Text("Noch einmal laden") }
+                    }
+                }
+            }
             window?.let { shown -> key(shown) { AndroidView({ (shown.parent as? ViewGroup)?.removeView(shown); shown }, Modifier.fillMaxSize().clipToBounds()) } }
         }
         if (opened && videos.isNotEmpty()) Button({ if (videos.size == 1) send(videos.first()) else choosing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp)) {
@@ -281,15 +337,31 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             Text(if (videos.size == 1) label else "$label (${videos.size} Videos)", Modifier.padding(start = 8.dp))
         }
     }
+    saving?.let { BookmarkDialog(it, marks) { saving = null } }
     if (choosing) VideoChoice(videos, ::send) { choosing = false }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Start(onOpen: (String) -> Unit) = Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+private fun Start(marks: Bookmarks, onOpen: (String) -> Unit) = Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
     Text("Videos von Webseiten", style = MaterialTheme.typography.titleMedium)
     Text("Seite öffnen, Video antippen, dann unten „Am Fernseher abspielen“. Schneller geht es aus der anderen App über „Teilen“ und „Am Fernseher abspielen“. Kopiergeschützte Videos wie bei Netflix gehen so nicht.")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SITES.forEach { (name, url) -> FilledTonalButton({ onOpen(url) }) { Text(name) } } }
+    var editing by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf<Bookmark?>(null) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (editing) "Zum Ändern antippen" else "Deine Seiten", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton({ editing = !editing }) { Text(if (editing) "Fertig" else "Bearbeiten") }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        marks.all.forEach { mark ->
+            FilledTonalButton({ if (editing) edit = mark else onOpen(mark.url) }) {
+                if (editing) Icon(Icons.Default.Edit, null, Modifier.padding(end = 8.dp).size(18.dp))
+                Text(mark.name)
+            }
+        }
+        OutlinedButton({ edit = Bookmark("", "") }) { Icon(Icons.Default.Add, null, Modifier.padding(end = 8.dp).size(18.dp)); Text("Seite") }
+    }
+    edit?.let { BookmarkDialog(it, marks) { edit = null } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -334,4 +406,10 @@ internal fun WebPlayer(ui: WebUi, cast: WebCast) {
             if (open && seekable) Timeline(position, length, Modifier.padding(bottom = 8.dp), cast::seekTo)
         }
     }
+}
+
+internal fun pageProblem(code: Int, host: String) = when (code) {
+    WebViewClient.ERROR_HOST_LOOKUP -> "$host wurde nicht gefunden. Stimmt die Adresse, und ist das Handy online?"
+    WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_IO -> "$host antwortet nicht. Oft liegt es an der Verbindung."
+    else -> "$host lässt sich nicht öffnen (Fehler $code)."
 }
