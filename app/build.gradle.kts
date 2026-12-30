@@ -4,6 +4,7 @@ plugins {
     kotlin("plugin.compose")
 }
 android {
+    lint { checkReleaseBuilds = false } // läuft schon als eigene Prüfung
     namespace = "betterstreaming.app"
     compileSdk = 36
     defaultConfig {
