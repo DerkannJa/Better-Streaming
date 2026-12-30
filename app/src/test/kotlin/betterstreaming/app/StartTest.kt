@@ -186,9 +186,36 @@ class StartTest {
         val one = started(); assertTrue(one.dataString!!.startsWith("crunchyroll://episode/GABC1?bs=")); assertEquals(cr, one.`package`)
         assertEquals("darf die App nicht neu beginnen", 0, one.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK)
         PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); assertFalse("gleicher Link käme nicht an", one.filterEquals(started()))
+        // Eine Meldung beim ersten Start, danach keine mehr, auch nicht beim Tippen auf die Meldung.
+        val notes = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        fun later() = shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        app.getSharedPreferences("crunchyweg", 0).edit().clear().commit()
+        PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); later(); assertEquals(1, notes.size()); started()
+        PhoneApps.Crunchyroll.again(app, url, "episode"); later(); assertEquals(0, notes.size()); started()
+        PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); later(); assertEquals(0, notes.size()); started()
         // „Anderer Weg“ gilt ab dann.
         PhoneApps.Crunchyroll.again(app, url, "web"); assertTrue(started().dataString!!.startsWith("$url?bs="))
         PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, url)); assertTrue(started().dataString!!.startsWith("$url?bs="))
+    }
+
+    @Test fun `Profil am Handy wird gewaehlt und die Folge danach noch einmal geschickt`() {
+        fun run(end: Int, choosing: (Int, Int, Int) -> Boolean?): List<ProfileWait.Do> {
+            val wait = ProfileWait(0); val done = mutableListOf<ProfileWait.Do>()
+            for (t in 0..end step 500) { val d = wait.step(t.toLong(), choosing(t, done.count { it == ProfileWait.Do.TAP }, done.count { it == ProfileWait.Do.SEND })); if (d != ProfileWait.Do.NOTHING) done += d; if (d == ProfileWait.Do.END) break }
+            return done
+        }
+        val (tap, send, end) = listOf(ProfileWait.Do.TAP, ProfileWait.Do.SEND, ProfileWait.Do.END)
+        assertEquals("Profil war schon offen", listOf(end), run(70_000) { _, _, _ -> false })
+        assertEquals("Auswahl, Tipp, Folge", listOf(tap, send, end), run(70_000) { t, taps, _ -> if (t < 3_000) null else taps == 0 })
+        assertEquals("fragt nach dem Link noch einmal", listOf(tap, send, tap, send, end), run(70_000) { _, taps, sent -> taps <= sent && sent < 2 })
+        assertEquals("Tipp wirkt nicht: höchstens drei", listOf(tap, tap, tap, end), run(70_000) { _, _, _ -> true })
+        assertEquals("App verlassen", listOf(end), run(70_000) { _, _, _ -> null })
+        assertTrue(ProfileHelper.matches(" luka ", "Luka")); assertFalse(ProfileHelper.matches("Luka empfiehlt", "Luka")); assertFalse(ProfileHelper.matches("", ""))
+        assertTrue(ProfileHelper.asks("Wer schaut gerade?")); assertTrue(ProfileHelper.asks("Who’s Watching?")); assertFalse(ProfileHelper.asks("Weiterschauen"))
+        assertFalse("nicht eingerichtet", ProfileHelper.follow("https://a.b")); assertFalse(ProfileHelper.on(app))
+        val info = app.packageManager.getServiceInfo(android.content.ComponentName(app, ProfileHelper::class.java), 0)
+        assertEquals(android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE, info.permission)
     }
 
     @Test fun `Teilstuecke eines Streams zaehlen nicht als Video`() {

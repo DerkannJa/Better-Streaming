@@ -2,4 +2,5 @@
 <resources>
     <string name="widget_button">Pause oder weiter</string>
     <string name="widget_text">Pause, zuletzt gesehen und Fernseher wählen</string>
+    <string name="profilhilfe">Wählt nach dem Start einer Folge aus Better Streaming dein Crunchyroll-Profil und öffnet dann die Folge. Sieht nur Crunchyroll.</string>
 </resources>

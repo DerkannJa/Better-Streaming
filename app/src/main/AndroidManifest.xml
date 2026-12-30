@@ -60,6 +60,10 @@
             </intent-filter>
         </activity>
         <activity android:name=".CrunchyrollActivity" android:exported="false" android:theme="@style/Theme.Streaming.Overlay" android:excludeFromRecents="true" android:taskAffinity="" />
+        <service android:name=".ProfileHelper" android:exported="false" android:label="Crunchyroll-Profil wählen" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/profilhilfe" />
+        </service>
         <service android:name=".WebCastService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".FireService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".PlayerService" android:exported="false" android:foregroundServiceType="mediaPlayback" />

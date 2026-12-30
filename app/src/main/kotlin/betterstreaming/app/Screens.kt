@@ -171,6 +171,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(top = 16.dp))
             YouTubeLinksRow()
+            ProfileHelperRow()
             VersionRow()
         }
     }

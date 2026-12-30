@@ -28,6 +28,8 @@ object PhoneApps {
         return service.phoneApp(packages.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).associate { it.activityInfo.packageName to it.loadLabel(packages).toString() })
     }
 
+    fun installed(context: Context, service: Service) = find(context, service) != null
+
     fun open(context: Context, link: PhoneLink): Boolean {
         val app = find(context, link.service)
         if (app != null && link.service == Service.CRUNCHYROLL && link.url != null && crunchyrollLink(link.url) != null) return Crunchyroll.open(context, app, link.url)
@@ -41,11 +43,13 @@ object PhoneApps {
 
     /**
      * Crunchyroll sagt nirgends, welche Links die Handy-App annimmt, und vergisst die Folge bei der Profilwahl.
-     * Deshalb bietet eine Meldung kurz danach an, sie noch einmal oder auf einem anderen Weg zu starten. Der zuletzt gewählte Weg gilt künftig zuerst.
+     * Ist [ProfileHelper] eingerichtet, erledigt er das. Sonst bietet eine Meldung an, sie noch einmal oder auf einem anderen Weg zu starten,
+     * und zwar nur beim ersten Start seit [PAUSE]. Der zuletzt gewählte Weg gilt künftig zuerst.
      */
     object Crunchyroll {
         private const val CHANNEL = "Folge starten"
         private const val NOTE = 79
+        private const val PAUSE = 30 * 60_000L
 
         /** Die Wege, die die installierte App laut Android annimmt. */
         internal fun ways(context: Context, app: String, url: String): List<Pair<String, Intent>> {
@@ -56,8 +60,8 @@ object PhoneApps {
                 .filter { context.packageManager.queryIntentActivities(it.second, 0).isNotEmpty() }
         }
 
-        /** [way]: ausdrücklich gewählter Weg. */
-        fun open(context: Context, app: String, url: String, way: String? = null): Boolean {
+        /** [way]: ausdrücklich gewählter Weg. [again]: Wiederholung, danach keine Meldung mehr. */
+        fun open(context: Context, app: String, url: String, way: String? = null, again: Boolean = false): Boolean {
             val prefs = context.getSharedPreferences("crunchyweg", Context.MODE_PRIVATE)
             if (way != null) prefs.edit().putString("weg", way).apply()
             val ways = ways(context, app, url)
@@ -68,6 +72,10 @@ object PhoneApps {
                 Toast.makeText(context.applicationContext, "Crunchyroll nimmt keine Links an, bitte die Folge dort selbst öffnen", Toast.LENGTH_LONG).show()
                 return runCatching { context.startActivity(context.packageManager.getLaunchIntentForPackage(app)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
             }
+            val now = System.currentTimeMillis()
+            val recent = now - prefs.getLong("zuletzt", 0) in 0..PAUSE
+            prefs.edit().putLong("zuletzt", now).apply()
+            if (again || ProfileHelper.follow(url) || recent) return true
             val at = ways.indexOfFirst { it.first == used.first }
             offer(context.applicationContext, url, used.first, ways[(at + 1) % ways.size].first)
             return true
@@ -88,9 +96,12 @@ object PhoneApps {
             Handler(Looper.getMainLooper()).postDelayed({ manager.notify(NOTE, note.build()) }, 3_000)
         }
 
+        /** Derselbe Link noch einmal, nachdem das Profil gewählt ist. */
+        internal fun resend(context: Context, url: String) { find(context, Service.CRUNCHYROLL)?.let { open(context, it, url, again = true) } }
+
         internal fun again(context: Context, url: String, way: String?) {
             context.getSystemService(NotificationManager::class.java).cancel(NOTE)
-            find(context, Service.CRUNCHYROLL)?.let { open(context, it, url, way) }
+            find(context, Service.CRUNCHYROLL)?.let { open(context, it, url, way, again = true) }
         }
     }
 }
