@@ -34,6 +34,18 @@ data class WebUi(val video: WebVideo? = null, val names: String = "", val state:
 class WebCast(private val app: Context, private val remote: TvRemote) {
     private val live = MutableStateFlow(WebUi())
     val ui: StateFlow<WebUi> = live.asStateFlow()
+    private val following = MutableStateFlow(false)
+    /** Das Video stammt von einer Seite zum Durchwischen und ging an den Fernseher: Was man dort als Nächstes ansieht, kommt nach. Gilt auch nach dem Ende des Videos, bis man es selbst beendet. */
+    val follows: StateFlow<Boolean> = following.asStateFlow()
+    fun unfollow() { following.value = false }
+
+    /** Das nächste Video nach dem Wischen. Läuft am Fernseher inzwischen etwas anderes, bleibt es dabei. */
+    fun next(video: WebVideo) {
+        val now = remote.ui.value
+        if (now.phone || live.value.video == null && (now.playing || (app.applicationContext as? StreamingApp)?.fire?.ui?.value != null)) return unfollow()
+        play(video)
+    }
+
     private val agent by lazy { WebSettings.getDefaultUserAgent(app) }
     private val relay by lazy { Relay(::headers) }
     /** Steuerung je Gerät. */
@@ -69,6 +81,7 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
         val tvs = remote.ui.value.selected
         // Der Fire TV beendet das alte Video selbst, bevor er das neue startet. Ein eigenes „stop“ käme zu spät und träfe das neue.
         stop(tvs.map { it.key }.toSet())
+        following.value = isFeed(video.page)
         val mine = ++run
         live.value = WebUi(video, tvs.joinToString(" + ") { it.title }, exact = tvs.any { it.kind == Tv.Kind.CAST })
         runCatching { app.startForegroundService(Intent(app, WebCastService::class.java)) }.onFailure { Log.w(TAG, "Dienst", it) }
@@ -166,9 +179,10 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
 
     /** [reused]: Dort startet gleich das nächste Video. */
     @Synchronized
-    fun stop(reused: Set<String> = emptySet()) {
+    fun stop(reused: Set<String>? = null) {
+        if (reused == null) unfollow()
         if (live.value.video == null) return
-        targets.filterKeys { it in reused }.filterValues { it.fire }.keys.forEach(targets::remove)
+        targets.filterKeys { it in reused.orEmpty() }.filterValues { it.fire }.keys.forEach(targets::remove)
         send("stop")
         run++
         targets.clear()

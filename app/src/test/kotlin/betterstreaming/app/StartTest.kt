@@ -699,6 +699,27 @@ class StartTest {
         assertNull(application.webCast.ui.value.video)
     }
 
+    @Test fun `Nach dem Wischen kommt genau das gezeigte Video`() {
+        fun video(url: String) = betterstreaming.core.WebVideo(url, "https://x.com/i/status/1", "X")
+        val finds = Finds { emptyList() }
+        val one = "https://video.twimg.com/amplify_video/1111111111111111/pl/a.m3u8"; val two = "https://video.twimg.com/amplify_video/2222222222222222/pl/b.m3u8"
+        finds.add(video(two)); finds.add(video(one))
+        assertEquals(two, finds.match("blob:https://x.com/9", "https://pbs.twimg.com/amplify_video_thumb/2222222222222222/img/x.jpg")!!.url)
+        assertNull("Nachbar statt des gezeigten", finds.match("blob:https://x.com/9", "https://pbs.twimg.com/amplify_video_thumb/3333333333333333/img/x.jpg"))
+        assertNull(finds.match("blob:https://x.com/9", "")); assertEquals(one, finds.match(one, "")!!.url)
+    }
+
+    @Test fun `Mitlaufen beim Wischen gilt nur am Fernseher und endet mit dem Beenden`() {
+        val application = app as StreamingApp; val cast = application.webCast; val remote = application.remote
+        fun video(n: Int, page: String = "https://x.com/i/status/$n") = betterstreaming.core.WebVideo("https://a.b/$n.mp4", page, "T")
+        remote.select(listOf(Tv("Stick", Tv.Kind.DIAL, "http://127.0.0.1:1/YouTube", type = "Fire TV")))
+        cast.play(video(1)); assertTrue(cast.follows.value)
+        cast.next(video(2)); assertTrue(cast.follows.value)
+        cast.stop(); assertFalse(cast.follows.value)
+        cast.play(video(3, "https://www.arte.tv/x")); assertFalse(cast.follows.value); cast.stop()
+        remote.selectPhone(); cast.play(video(4)); assertFalse(cast.follows.value); cast.stop()
+    }
+
     @Test fun `Handy ist ein eigenes Ziel und bleibt es nicht nach dem Neustart`() {
         val remote = TvRemote(app)
         remote.selectPhone()

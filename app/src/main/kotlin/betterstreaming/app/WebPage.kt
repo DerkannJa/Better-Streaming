@@ -44,6 +44,8 @@ import kotlin.reflect.KProperty
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
@@ -65,6 +67,13 @@ internal class Finds(private val size: (WebVideo) -> Long? = { null }, private v
 
     /** Kennnummern aus dem Vorschaubild des angetippten Videos. Bei X stehen sie auch in dessen Adresse, so kommt nicht das Nachbarvideo dran. */
     fun prefer(poster: String) { wanted = NUMBER.findAll(poster).map { it.value }.toList(); list.update(::sorted) }
+
+    /** Das Video zu Adresse oder Vorschaubild, nie ein geratenes: Die Seite lädt auch die Nachbarn vor. */
+    fun match(url: String, poster: String): WebVideo? {
+        val ids = NUMBER.findAll(poster).map { it.value }.toList()
+        val all = videos.value
+        return all.firstOrNull { it.url == url } ?: all.filter { v -> ids.any { it in v.url } }.let { own -> own.firstOrNull { it.hls } ?: own.firstOrNull() }
+    }
 
     private fun sorted(all: List<WebVideo>) = if (wanted.isEmpty()) all else all.sortedByDescending { v -> wanted.any { it in v.url } }
 
@@ -120,16 +129,55 @@ internal const val FIND_VIDEOS = """
     webcast.postMessage(JSON.stringify({ link: a.href }));
   }, true);
   const ok = new WeakSet();
+  // Läuft ein Video der Seite am Fernseher, meldet sie nach dem Wischen, welches jetzt zu sehen ist. In einer normalen
+  // Beitragsliste zählt das nicht, sonst wechselte der Fernseher beim Lesen: Das Video muss eine ganze Bildschirmseite haben.
+  let following = 0, last = null, before = null;
+  const slide = v => {
+    const r = v.getBoundingClientRect();
+    if (!r.width || r.top > innerHeight / 2 || r.bottom < innerHeight / 2 || r.left > innerWidth / 2 || r.right < innerWidth / 2) return null;
+    if (r.height > innerHeight * .8) return v.parentElement || v;
+    for (let n = v.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const h = n.getBoundingClientRect().height;
+      if (h > innerHeight * 1.2) return null;
+      if (h > innerHeight * .8 && n.scrollHeight < h * 1.2 && n.querySelectorAll('video').length === 1) return n;
+    }
+    return null;
+  };
+  const poster = (v, box) => v.poster || [...(box || v.parentElement || v).querySelectorAll('img')].map(i => i.src).find(s => /video_thumb|tweet_video/.test(s)) || '';
+  const look = () => {
+    for (const v of document.querySelectorAll('video')) {
+      const box = slide(v);
+      if (!box) continue;
+      const image = poster(v, box), url = v.currentSrc || v.src || '', key = image || url;
+      if (!key) return;
+      // Erst wenn es stehen bleibt, zählt es; beim schnellen Durchwischen startet nichts.
+      if (key !== before) { before = key; return; }
+      if (key === last) return;
+      const first = last === null;
+      last = key;
+      if (!first) webcast.postMessage(JSON.stringify({ current: true, url, poster: image }));
+      return;
+    }
+  };
   document.addEventListener('loadedmetadata', e => { if (e.target.pause) tell(e.target, false); }, true);
   document.addEventListener('play', e => {
     const v = e.target;
     if (!v.pause) return;
     const tap = navigator.userActivation && navigator.userActivation.isActive;
+    if (following) {
+      v.pause();
+      if (tap) webcast.postMessage(JSON.stringify({ current: true, url: v.currentSrc || v.src || '', poster: poster(v, slide(v)) }));
+      return;
+    }
     tell(v, true, tap);
     if (tap) ok.add(v);
     if (!ok.has(v)) v.pause();
   }, true);
-  webcast.onmessage = () => document.querySelectorAll('video, audio').forEach(v => v.pause());
+  webcast.onmessage = e => {
+    if (e.data === 'follow') { if (!following && top === self) { last = before = null; look(); following = setInterval(look, 400); } return; }
+    if (e.data === 'free') { clearInterval(following); following = 0; return; }
+    document.querySelectorAll('video, audio').forEach(v => v.pause());
+  };
   webcast.postMessage('{}');
 })();
 """
@@ -187,6 +235,22 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     val main = remember { arrayOfNulls<WebView>(1) }
     val blocked = remember { PageName() }
     val change = remember { arrayOf<(WebVideo) -> Unit>({}) }
+    val follows by cast.follows.collectAsStateWithLifecycle()
+    val swipe = remember { arrayOfNulls<Job>(1) }
+    // Nach dem Wischen: warten, bis die Adresse des neuen Videos bekannt ist, dann auf den Fernseher damit.
+    fun swiped(url: String, poster: String) {
+        swipe[0]?.cancel()
+        swipe[0] = scope.launch {
+            finds.prefer(poster)
+            val found = withTimeoutOrNull(10_000) { finds.videos.mapNotNull { finds.match(url, poster) }.first() }
+            if (!cast.follows.value) return@launch
+            if (found == null) return@launch remote.report("Das nächste Video ließ sich nicht finden. Tippe es einmal an.")
+            // Ein einzelnes Teilstück kann vor der Übersicht des Streams ankommen.
+            if (!found.hls && found.url != url) delay(1_200)
+            val next = finds.match(url, poster) ?: found
+            if (cast.follows.value && next.url != cast.ui.value.video?.url) cast.next(next)
+        }
+    }
     val ads = remember { (context.applicationContext as StreamingApp).ads }
     var blocking by remember { mutableStateOf(true) }
     val leaving = remember { Leaving(ads::isAd) }
@@ -228,10 +292,15 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             fun found(url: String, playing: Boolean, element: Boolean = false) { val now = WebVideo(url, page, title.ifBlank { Uri.parse(page).host ?: "Webvideo" }); scope.launch(Dispatchers.IO) { finds.add(now, playing, element) } }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addWebMessageListener(this, "webcast", setOf("*")) { _, message, _, _, reply ->
-                    if (reply !in frames) frames += reply
+                    if (reply !in frames) { frames += reply; if (cast.follows.value) runCatching { reply.postMessage("follow") } }
                     val data = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
                     data.optString("link").takeIf { it.isNotEmpty() }?.let { leaving.tapped(it, now()) }
                     val url = data.optString("url")
+                    if (data.optBoolean("current")) {
+                        if (WebVideo.matches(url)) found(url, true, element = true)
+                        if (cast.follows.value) swiped(url, data.optString("poster"))
+                        return@addWebMessageListener
+                    }
                     if (WebVideo.matches(url)) found(url, data.optBoolean("playing"), element = true)
                     if (data.optBoolean("playing")) data.optString("poster").takeIf { it.isNotEmpty() }?.let(finds::prefer)
                     if (data.optBoolean("tap")) onTap()
@@ -277,7 +346,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             }
         }
     }
-    fun leave() { loading = false; slow = false; failed = null; attempt++; signIn.close(); opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
+    fun leave() { cast.unfollow(); loading = false; slow = false; failed = null; attempt++; signIn.close(); opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
     fun open(url: String) { if (!opened) fresh[0] = true; signIn.close(); opened = true; focus.clearFocus(); leaving.opened(now()); begin(); web.loadUrl(url) }
     fun send(video: WebVideo) {
         waiting = null; choosing = false
@@ -292,6 +361,12 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     LaunchedEffect(later) { if (later != null) { delay(60_000); later = null } }
     LaunchedEffect(later, ui.phone, ui.ready) { later?.takeIf { ui.ready && !ui.phone }?.let { later = null; send(it) } }
     DisposableEffect(Unit) { onDispose { signIn.close(); web.destroy() } }
+    LaunchedEffect(follows) {
+        // Ohne Tipp dürfte die Seite das nächste Video sonst gar nicht erst laden; angehalten wird es sofort wieder.
+        web.settings.mediaPlaybackRequiresUserGesture = !follows
+        if (!follows) swipe[0]?.cancel()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage(if (follows) "follow" else "free") } }
+    }
     LaunchedEffect(visible) { if (visible) ads.prepare() }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
