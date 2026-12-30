@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Anmeldungen wie „Mit Google fortfahren“ laufen in einem eigenen Fenster, das der Seite dahinter Bescheid gibt.
  * Alles andere, was ein neues Fenster will, landet wie ein normaler Link über [onLink] in der Seite selbst.
  */
-internal class SignInWindow(private val context: Context, private val onAddress: (String?) -> Unit, private val onLink: (String) -> Unit) {
+internal class SignInWindow(private val context: Context, private val onAddress: (String?) -> Unit, private val isAd: (String) -> Boolean = { false }, private val onLink: (String) -> Unit) {
     private val live = MutableStateFlow<WebView?>(null)
     val window: StateFlow<WebView?> = live.asStateFlow()
 
@@ -36,7 +36,7 @@ internal class SignInWindow(private val context: Context, private val onAddress:
         fun other(url: String): Boolean {
             if (decided || !url.startsWith("http")) return false
             decided = true
-            if (matches(url)) { live.value = web; return false }
+            if (matches(url) && !isAd(url)) { live.value = web; return false }
             web.post { web.destroy() }
             onLink(url)
             return true

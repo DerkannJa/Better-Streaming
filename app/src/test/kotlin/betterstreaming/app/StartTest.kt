@@ -12,6 +12,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyChild
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -110,10 +119,67 @@ class StartTest {
         }
     }
 
-    @Test fun `Platz des Cast-Symbols aus der Seite`() {
-        assertEquals(CastSpot(96, false), CastSpot.parse("cast:96:false"))
-        assertEquals(-1, CastSpot.parse("cast:-1:true")?.end)
-        assertNull(CastSpot.parse("cast:x"))
+    @Test fun `Stand des Handyvideos aus der Seite`() {
+        val state = TubeState.parse("""player:{"url":"https://m.youtube.com/watch?v=aqz-KE-bpKQ&t=5s","time":83.7,"paused":false,"top":48,"bottom":279.75}""")!!
+        assertEquals("aqz-KE-bpKQ", state.link()?.videoId); assertEquals(83, state.link()?.startSeconds)
+        assertNull(TubeState.parse("""player:{"url":"","time":0,"paused":true,"top":0,"bottom":0}""")); assertNull(TubeState.parse("player:x"))
+        assertEquals("https://m.youtube.com/watch?v=aqz-KE-bpKQ&t=83s", watchUrl(state.link()!!))
+    }
+
+    @Test fun `YouTube-Links aus anderen Apps`() {
+        for (u in listOf("https://youtu.be/aqz-KE-bpKQ", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", "http://m.youtube.com/@Kanal")) {
+            assertTrue(u, YouTubeLinks.ours(u))
+            val found = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE), 0)
+            assertTrue(u, found.any { it.activityInfo.name == MainActivity::class.java.name })
+        }
+        assertFalse(YouTubeLinks.ours("betterstreaming://mal?code=1")); assertFalse(YouTubeLinks.ours("https://youtube.com.example.com/")); assertFalse(YouTubeLinks.ours(null))
+        assertEquals("https://m.youtube.com/@Kanal", YouTubeLinks.mobile("https://www.youtube.com/@Kanal"))
+    }
+
+    @Test fun `Werbeblocker laesst nur angetippte Links hinaus`() {
+        val hosts = betterstreaming.core.AdHosts.read(listOf("# Liste\nads.example\nzaehler.beispiel.de\n".reader().buffered()))
+        val leaving = Leaving { hosts.blocks(android.net.Uri.parse(it).host) }
+        val page = "https://www.serien.example.org/a"
+        leaving.opened(0)
+        assertTrue("Kurzlink", leaving.allowed(page, "https://ziel.de/", byItself = true, 1_000))
+        assertFalse("Werbung auch dann nicht", leaving.allowed(page, "https://x.ads.example/", byItself = true, 1_000))
+        assertFalse("später von selbst", leaving.allowed(page, "https://fremd.de/", byItself = true, 60_000))
+        assertFalse("Tipp ohne sichtbaren Link", leaving.allowed(page, "https://fremd.de/", byItself = false, 60_000))
+        assertTrue("dieselbe Seite", leaving.allowed(page, "https://video.example.org/b", byItself = false, 60_000))
+        assertTrue("und deren Weiterleitung", leaving.allowed(page, "https://voe.example/e/1", byItself = true, 60_500))
+        assertTrue("Anmeldung", leaving.allowed(page, "https://accounts.google.com/x", byItself = false, 60_000))
+        leaving.tapped("https://ziel.de/b", 60_000)
+        assertTrue(leaving.allowed(page, "https://ziel.de/b", byItself = false, 60_200)); assertFalse(leaving.allowed(page, "https://anders.de/", byItself = false, 60_300))
+        val ads = AdBlock(app)
+        ads.setActive(page, false); assertFalse(AdBlock(app).active("https://example.org/")); ads.setActive(page, true); assertTrue(ads.active(page))
+    }
+
+    @Test fun `Ausgeblendetes Geraet taucht nirgends mehr auf`() {
+        val box = Tv("Magenta", Tv.Kind.DIAL, "http://127.0.0.1:1/YouTube"); val tv = Tv("TV", Tv.Kind.DIAL, "http://127.0.0.1:2/YouTube")
+        app.getSharedPreferences("streaming", Context.MODE_PRIVATE).edit().putString("tvs", """[{"n":"Magenta","k":"DIAL","a":"${box.address}","s":""},{"n":"TV","k":"DIAL","a":"${tv.address}","s":""}]""").commit()
+        val remote = TvRemote(app)
+        remote.select(listOf(box)); remote.setHidden(box, true)
+        val ui = TvRemote(app).ui.value
+        assertEquals(listOf(tv.key), (ui.active + ui.inactive).map { it.key }); assertFalse(box.key in ui.standard); assertTrue(remote.ui.value.selected.isEmpty())
+        assertTrue(ui.copy(standard = setOf(box.key), on = mapOf(box.key to true)).automatic.isEmpty())
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { val now = remote.ui.collectAsStateWithLifecycle().value; TvPicker(now, remote) {} } } }
+            compose.onNodeWithText("Magenta").assertDoesNotExist()
+            compose.onNodeWithText("Ausgeblendet: 1").performScrollTo().performClick(); compose.onNodeWithText("Einblenden").performScrollTo().performClick()
+            compose.waitForIdle(); assertTrue(remote.ui.value.hidden.isEmpty())
+        }
+    }
+
+    @Test fun `Crunchyroll bekommt am Handy seinen eigenen Link`() {
+        assertEquals("crunchyroll://episode/GABC1", betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/de/watch/GABC1/titel"))
+        assertEquals("crunchyroll://series/GXYZ", betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/series/GXYZ"))
+        assertNull(betterstreaming.core.crunchyrollLink("https://www.crunchyroll.com/history"))
+        val pm = shadowOf(app.packageManager); val cr = "com.crunchyroll.crunchyroid"
+        val name = android.content.ComponentName(cr, "$cr.Main"); pm.addActivityIfNotPresent(name)
+        pm.addIntentFilterForActivity(name, android.content.IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        assertTrue(PhoneApps.open(app, PhoneLink(Service.CRUNCHYROLL, "https://www.crunchyroll.com/watch/GABC1")))
+        val sent = shadowOf(app as android.app.Application).nextStartedActivity
+        assertEquals("crunchyroll://episode/GABC1", sent.dataString); assertEquals(cr, sent.`package`); assertTrue(sent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
     }
 
     @Test fun `Update installiert sich nur wenn es nicht stoert`() {
@@ -152,6 +218,22 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Nach Updates suchen").assertExists()
+        }
+    }
+
+    @Test fun `Handyvideo als Fenster laesst sich vergroessern und schliessen`() {
+        val said = mutableListOf<String>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme {
+                var small by remember { mutableStateOf(true) }
+                PhoneTube(YouTubeLink("aqz-KE-bpKQ", null, 0), 1, small, { small = it; said += "klein $it" }, RemoteUi(phone = true), {}, {}, {}, {}, { said += "zu" })
+            } } }
+            compose.onNodeWithContentDescription("Video schließen").performClick(); compose.waitForIdle()
+            assertEquals(listOf("zu"), said)
+            compose.onNode(hasClickAction() and hasAnyChild(hasContentDescription("Video schließen"))).performTouchInput { click(androidx.compose.ui.geometry.Offset(20f, 20f)) }
+            compose.waitForIdle(); assertEquals("klein false", said.last())
+            compose.onNodeWithContentDescription("Video schließen").assertDoesNotExist()
+            s.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle(); assertEquals("klein true", said.last())
         }
     }
 

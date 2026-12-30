@@ -287,8 +287,8 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
 
     /** Die Crunchyroll-App am Fernseher nimmt keine Webadressen, nur eigene Links ohne Rechnername; eine Folge heißt dort „episode“. */
     private fun crunchyroll(app: String, url: String): Boolean {
-        val (kind, id) = CRUNCHYROLL.find(url)?.destructured ?: return false
-        val start = "am start -a android.intent.action.VIEW -d 'crunchyroll://${if (kind == "watch") "episode" else "series"}/$id' -p $app"
+        val link = crunchyrollLink(url) ?: return false
+        val start = "am start -a android.intent.action.VIEW -d '$link' -p $app"
         stale = stale + players(app)
         var answer = shell(if (stale.isEmpty()) start else "$start --activity-clear-task")
         // Dann kam nur die App nach vorn, der Link aber nicht an.
@@ -347,7 +347,12 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
         val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
         val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
         val RECORD = Regex("""ActivityRecord\{(\w+)""")
-        val CRUNCHYROLL = Regex("""^https://(?:www\.)?crunchyroll\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(watch|series)/([A-Z0-9]{1,40})(?=[/?#]|$)""")
         val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")
     }
 }
+
+private val CRUNCHYROLL = Regex("""^https://(?:www\.)?crunchyroll\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(watch|series)/([A-Z0-9]{1,40})(?=[/?#]|$)""")
+
+/** Der Link, den die Crunchyroll-App selbst versteht; eine Folge heißt dort „episode“. */
+fun crunchyrollLink(url: String): String? =
+    CRUNCHYROLL.find(url)?.destructured?.let { (kind, id) -> "crunchyroll://${if (kind == "watch") "episode" else "series"}/$id" }

@@ -36,6 +36,7 @@ class StreamingApp : Application() {
     val resume by lazy { ResumeList(this) }
     val series by lazy { CrunchySeries(this) }
     val fire by lazy { FireWatch(this, remote) }
+    val ads by lazy { AdBlock(this) }
     val projectivy by lazy { Projectivy(this, remote) }
 
     override fun onCreate() {
@@ -86,6 +87,7 @@ fun RemoteUi.withoutDoubles(): RemoteUi {
     return copy(
         tvs = kept, selected = selected.map(::current).distinctBy { it.key },
         standard = standard.map { key -> tvs.firstOrNull { it.key == key }?.let(::current)?.key ?: key }.toSet(),
+        hidden = hidden.map { key -> tvs.firstOrNull { it.key == key }?.let(::current)?.key ?: key }.toSet(),
     )
 }
 
@@ -111,6 +113,8 @@ data class RemoteUi(
     val phone: Boolean = false,
     /** Geräte, die sich von selbst auswählen, sobald genau eins davon an ist. */
     val standard: Set<String> = emptySet(),
+    /** Von dir ausgeblendet, z. B. ein fremdes Gerät. Bleibt es auch, wenn die Suche es wieder findet. */
+    val hidden: Set<String> = emptySet(),
     /** Beim Öffnen wird gerade geprüft, welches Standardgerät an ist. */
     val detecting: Boolean = false,
     /** Es soll etwas abspielen, aber kein Ziel steht fest: Auswahl zeigen. */
@@ -136,10 +140,11 @@ data class RemoteUi(
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
     /** Für die Auswahl: was an ist, dazu das schon Gewählte, damit es sich abwählen lässt. Standardgeräte stehen vorn. */
-    val active: List<Tv> get() = tvs.filter { on[it.key] == true || selected.any { s -> s.key == it.key } }.sortedBy { it.key !in standard }
+    val active: List<Tv> get() = visible.filter { on[it.key] == true || selected.any { s -> s.key == it.key } }.sortedBy { it.key !in standard }
     /** Was ohne Zutun gewählt wird: das einzige eingeschaltete Standardgerät. Bei keinem oder mehreren entscheidest du. */
-    val automatic: List<Tv> get() = tvs.filter { it.key in standard && on[it.key] == true }.takeIf { it.size == 1 }.orEmpty()
-    val inactive: List<Tv> get() = tvs - active.toSet()
+    val automatic: List<Tv> get() = visible.filter { it.key in standard && on[it.key] == true }.takeIf { it.size == 1 }.orEmpty()
+    val inactive: List<Tv> get() = visible - active.toSet()
+    val visible: List<Tv> get() = tvs.filter { it.key !in hidden }
     val busy: Boolean get() = opening || selected.any { links[it.key]?.busy == true }
     val names: String get() = (selected.map { it.title } + listOfNotNull("Handy".takeIf { withPhone || phone })).joinToString(" + ")
 }
@@ -180,7 +185,25 @@ class TvRemote(private val app: Context) {
         save()
     }
 
+    fun setHidden(tv: Tv, on: Boolean) {
+        if (on) {
+            setStandard(tv, false)
+            if (state.value.selected.any { it.key == tv.key }) choose(state.value.selected.filter { it.key != tv.key })
+        } else prefs.edit().putStringSet("keinStandard", prefs.getStringSet("keinStandard", emptySet()).orEmpty() - tv.key).apply()
+        state.update { it.copy(hidden = if (on) it.hidden + tv.key else it.hidden - tv.key) }
+        save()
+    }
+
     // --- Standardgerät erkennen ---
+
+    /** Am Handy läuft gerade ein YouTube-Video; dann bleibt es das Ziel. */
+    @Volatile var phoneBusy = false
+
+    /** Solange noch nichts gewählt ist: Ist inzwischen ein Standardgerät an? */
+    fun lookAgain() {
+        val now = state.value
+        if (!decided && !now.ready && !now.detecting) now.visible.filter { it.key in now.standard }.forEach(::check)
+    }
 
     /** Deine Wahl oder ein Start gilt, bis die App eine Weile weg war. Solange wechselt nichts von selbst. */
     @Volatile private var decided = false
@@ -211,7 +234,7 @@ class TvRemote(private val app: Context) {
     private fun settle() {
         val now = state.value
         val app = app.applicationContext as? StreamingApp
-        if (decided || now.standard.isEmpty() || now.playing || now.opening || app?.webCast?.ui?.value?.video != null || app?.fire?.ui?.value != null) return
+        if (decided || phoneBusy || now.standard.isEmpty() || now.playing || now.opening || app?.webCast?.ui?.value?.video != null || app?.fire?.ui?.value != null) return
         val tvs = now.automatic
         if (now.phone || tvs.map { it.key } != now.selected.map { it.key }) choose(tvs)
     }
@@ -682,7 +705,7 @@ class TvRemote(private val app: Context) {
     private fun save() {
         val now = state.value
         val list = JSONArray(now.tvs.map { JSONObject().put("n", it.name).put("k", it.kind.name).put("a", it.address).put("s", it.screenId).put("t", it.type).put("i", it.id).put("l", it.alias) })
-        prefs.edit().putString("tvs", list.toString()).putString("standard", JSONArray(now.standard.toList()).toString())
+        prefs.edit().putString("tvs", list.toString()).putString("standard", JSONArray(now.standard.toList()).toString()).putString("hidden", JSONArray(now.hidden.toList()).toString())
             .apply { if (now.selected.isNotEmpty()) putString("selected", JSONArray(now.selected.map { it.key }).toString()) }.apply()
     }
 
@@ -699,6 +722,7 @@ class TvRemote(private val app: Context) {
         RemoteUi(
             tvs, remembered(tvs),
             standard = keys(if (prefs.contains("standard")) "standard" else "selected").toSet(), // bis 0.3.48 gab es nur die Auswahl
+            hidden = keys("hidden").toSet(),
             queue = (0 until queue.length()).map { Video(queue.getString(it)) }, skipSponsors = prefs.getBoolean("sponsors", true),
             last = prefs.getString("last", null)?.let { Video(it, prefs.getFloat("lastAt", 0f).toDouble()) },
         ).withoutDoubles()

@@ -38,6 +38,7 @@ import betterstreaming.core.MediaState
 import betterstreaming.core.WebVideo
 import betterstreaming.core.YouTubeLink
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KProperty
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,17 +74,33 @@ internal class BackGuard {
     fun stuck(url: String?, now: Long): Boolean = (url != null && url == from && now - at < 4_000).also { from = if (it) null else url; at = now }
 }
 
+/** Adresse der Seite; wird auch außerhalb des Hauptthreads gelesen. */
+private class PageName {
+    @Volatile private var url = ""
+    operator fun getValue(owner: Any?, property: KProperty<*>) = url
+    operator fun setValue(owner: Any?, property: KProperty<*>, now: String) { url = now }
+}
+
 /** Meldet Videos aus der Seite und ihren Rahmen. Was ohne Tipp losläuft, wird angehalten. */
-private const val FIND_VIDEOS = """
+internal const val FIND_VIDEOS = """
 (() => {
-  const tell = (v, playing) => webcast.postMessage(JSON.stringify({ url: v.currentSrc || v.src || '', playing, title: document.title }));
+  const tell = (v, playing, tap) => webcast.postMessage(JSON.stringify({ url: v.currentSrc || v.src || '', playing, tap: !!tap, title: document.title }));
+  // Nur ein sichtbar angetippter Link darf auf eine andere Seite führen, keine unsichtbare Fläche über dem Video.
+  document.addEventListener('click', e => {
+    const a = e.isTrusted && e.composedPath().find(n => n.tagName === 'A' && n.href);
+    if (!a) return;
+    const r = a.getBoundingClientRect();
+    if (r.width * r.height > innerWidth * innerHeight / 2 || !(a.innerText || '').trim() && !a.querySelector('img, svg, picture, i')) return;
+    webcast.postMessage(JSON.stringify({ link: a.href }));
+  }, true);
   const ok = new WeakSet();
   document.addEventListener('loadedmetadata', e => { if (e.target.pause) tell(e.target, false); }, true);
   document.addEventListener('play', e => {
     const v = e.target;
     if (!v.pause) return;
-    tell(v, true);
-    if (navigator.userActivation && navigator.userActivation.isActive) ok.add(v);
+    const tap = navigator.userActivation && navigator.userActivation.isActive;
+    tell(v, true, tap);
+    if (tap) ok.add(v);
     if (!ok.has(v)) v.pause();
   }, true);
   webcast.onmessage = () => document.querySelectorAll('video, audio').forEach(v => v.pause());
@@ -129,7 +146,26 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     val guard = remember { BackGuard() }
     val fresh = remember { booleanArrayOf(false) } // Die nächste Seite beginnt einen neuen Verlauf.
     val main = remember { arrayOfNulls<WebView>(1) }
-    val signIn = remember { SignInWindow(context, { now -> text = now ?: main[0]?.url.orEmpty() }) { url -> YouTubeLink.parse(url)?.takeIf { it.videoId != null }?.let { youtube(it) } ?: main[0]?.loadUrl(url) } }
+    val blocked = remember { PageName() }
+    val change = remember { arrayOf<(WebVideo) -> Unit>({}) }
+    val ads = remember { (context.applicationContext as StreamingApp).ads }
+    var blocking by remember { mutableStateOf(true) }
+    val leaving = remember { Leaving(ads::isAd) }
+    fun now() = SystemClock.elapsedRealtime()
+    // Der angetippte Link wird fast gleichzeitig gemeldet, deshalb zählt erst der Stand kurz danach.
+    fun follow(from: String, url: String, window: Boolean) {
+        scope.launch {
+            delay(200)
+            if (leaving.allowed(from, url, byItself = false, now())) main[0]?.loadUrl(url)
+            else if (!window) remote.report("Weiterleitung zu ${Uri.parse(url).host} blockiert")
+        }
+    }
+    val signIn = remember {
+        SignInWindow(context, { now -> text = now ?: main[0]?.url.orEmpty() }, { blocking && ads.isAd(it) }) { url ->
+            val from = main[0]?.url.orEmpty()
+            YouTubeLink.parse(url)?.takeIf { it.videoId != null }?.let { youtube(it) } ?: if (blocking) follow(from, url, window = true) else main[0]?.loadUrl(url)
+        }
+    }
     val window by signIn.window.collectAsStateWithLifecycle()
     val web = remember {
         fullPage(context).apply {
@@ -138,15 +174,26 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = true
-            var page = ""
+            var page by blocked
             var title = ""
+            // Läuft am Handy schon ein Webvideo, geht ein neu angetipptes in denselben Player.
+            fun onTap() {
+                val playing = cast.ui.value.takeIf { it.local != null }?.video ?: return
+                scope.launch {
+                    delay(1_200)
+                    if (cast.ui.value.video != playing) return@launch
+                    finds.videos.value.firstOrNull()?.takeIf { it.url != playing.url }?.let { change[0](it) } ?: cast.stop()
+                }
+            }
             fun found(url: String, playing: Boolean) { val now = WebVideo(url, page, title.ifBlank { Uri.parse(page).host ?: "Webvideo" }); scope.launch(Dispatchers.IO) { finds.add(now, playing) } }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addWebMessageListener(this, "webcast", setOf("*")) { _, message, _, _, reply ->
                     if (reply !in frames) frames += reply
                     val data = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
+                    data.optString("link").takeIf { it.isNotEmpty() }?.let { leaving.tapped(it, now()) }
                     val url = data.optString("url")
                     if (WebVideo.matches(url)) found(url, data.optBoolean("playing"))
+                    if (data.optBoolean("tap")) onTap()
                 }
                 WebViewCompat.addDocumentStartJavaScript(this, FIND_VIDEOS, setOf("*"))
             }
@@ -159,17 +206,21 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                     if (request.url.scheme !in setOf("https", "http")) return true // Sprünge in andere Apps
                     if (!request.isForMainFrame) return false
                     YouTubeLink.parse(request.url.toString())?.takeIf { it.videoId != null }?.let { youtube(it); return true }
-                    return false
+                    val url = request.url.toString()
+                    if (!blocking || leaving.allowed(page, url, byItself = request.isRedirect || !request.hasGesture(), now())) return false
+                    follow(page, url, window = false)
+                    return true
                 }
 
                 // Läuft auf einem anderen Thread; hier fallen auch Streams auf, die die Seite nur als „blob“ zeigt.
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url.toString()
+                    if (!request.isForMainFrame && ads.isAd(url) && ads.active(page)) return AdBlock.nothing()
                     if (WebVideo.matches(url)) view.post { found(url, false) }
                     return null
                 }
 
-                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; text = if (url == "about:blank") "" else url; loading = true; frames.clear(); finds.clear() }
+                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { page = url; blocking = ads.active(url); text = if (url == "about:blank") "" else url; loading = true; frames.clear(); finds.clear() }
                 override fun onPageFinished(view: WebView, url: String) { loading = false }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     if (url == "about:blank") return
@@ -180,13 +231,15 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
         }
     }
     fun leave() { signIn.close(); opened = false; reading = false; canGoBack = false; waiting = null; choosing = false; text = ""; focus.clearFocus(); finds.clear(); web.stopLoading(); web.loadUrl("about:blank") }
-    fun open(url: String) { if (!opened) fresh[0] = true; signIn.close(); opened = true; focus.clearFocus(); web.loadUrl(url) }
+    fun open(url: String) { if (!opened) fresh[0] = true; signIn.close(); opened = true; focus.clearFocus(); leaving.opened(now()); web.loadUrl(url) }
     fun send(video: WebVideo) {
         waiting = null; choosing = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage("pause") } }
         cast.play(video) // fragt selbst nach dem Gerät, falls keins feststeht
     }
+    change[0] = ::send
     DisposableEffect(Unit) { onDispose { signIn.close(); web.destroy() } }
+    LaunchedEffect(visible) { if (visible) ads.prepare() }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
     LaunchedEffect(home) { if (home > 0) leave() }
@@ -209,6 +262,12 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                 trailingIcon = { if (text.isNotEmpty()) IconButton({ text = "" }) { Icon(Icons.Default.Clear, "Eingabe löschen") } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (text.isNotBlank()) { reading = false; open(address(text)) } },
             )
+            if (opened) IconToggleButton(blocking, {
+                blocking = it
+                ads.setActive(web.url.orEmpty(), it)
+                remote.report(if (it) "Werbeblocker an" else "Werbeblocker für diese Seite aus")
+                leaving.opened(now()); web.reload()
+            }) { Icon(if (blocking) Icons.Default.Shield else Icons.Default.RemoveModerator, if (blocking) "Werbeblocker an" else "Werbeblocker aus") }
             CastButton(ui, onClick = onPick)
         }
         if (loading && opened) LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -53,9 +53,10 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
     val candidate = ui.selected.singleOrNull()?.takeIf { it.kind == Tv.Kind.DIAL }
     var forCandidate by remember(candidate?.key) { mutableStateOf(candidate != null) }
     var others by remember { mutableStateOf(false) }
+    var hidden by remember { mutableStateOf(false) }
     // Solange die Auswahl offen ist: Ein gerade eingeschalteter Fernseher taucht von selbst auf.
     LaunchedEffect(Unit) { while (true) { remote.search(); delay(12_000) } }
-    renaming?.let { RenameDialog(it, { name -> remote.rename(it, name); renaming = null }) { renaming = null } }
+    renaming?.let { RenameDialog(it, { name -> remote.rename(it, name); renaming = null }, { remote.setHidden(it, true); renaming = null }) { renaming = null } }
     val row: @Composable (Tv) -> Unit = { tv ->
         val on = ui.selected.any { it.key == tv.key }
         val row = if (multi) Modifier.toggleable(on, role = Role.Checkbox) {
@@ -75,7 +76,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                     IconToggleButton(standard, { remote.setStandard(tv, it) }) {
                         Icon(if (standard) Icons.Default.Star else Icons.Default.StarBorder, "${tv.title} als Standardgerät", tint = if (standard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") }
+                    IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen oder ausblenden") }
                 }
             },
             leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
@@ -130,6 +131,16 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 }
                 if (others) off.forEach { row(it) }
             }
+            val away = ui.tvs.filter { it.key in ui.hidden }
+            if (away.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().clickable { hidden = !hidden }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ausgeblendet: ${away.size}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(if (hidden) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (hidden) "Einklappen" else "Aufklappen")
+                }
+                if (hidden) away.forEach { tv ->
+                    ListItem(headlineContent = { Text(tv.title) }, trailingContent = { TextButton({ remote.setHidden(tv, false) }) { Text("Einblenden") } }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+                }
+            }
             if (!ui.searching && ui.tvs.isEmpty()) Text("Nichts gefunden. Ist das Handy im selben WLAN?", Modifier.padding(vertical = 12.dp))
             if (multi) Button(onClose, Modifier.fillMaxWidth().height(56.dp), enabled = ui.selected.isNotEmpty()) {
                 val count = ui.selected.size + if (ui.withPhone) 1 else 0
@@ -159,6 +170,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
             }
             }
             HorizontalDivider(Modifier.padding(top = 16.dp))
+            YouTubeLinksRow()
             VersionRow()
         }
     }
@@ -219,15 +231,16 @@ internal fun UpdateBar(update: UpdateUi, onInstall: () -> Unit) = Surface(color 
 }
 
 @Composable
-private fun RenameDialog(tv: Tv, onSave: (String) -> Unit, onClose: () -> Unit) {
+private fun RenameDialog(tv: Tv, onSave: (String) -> Unit, onHide: () -> Unit, onClose: () -> Unit) {
     var name by remember { mutableStateOf(tv.title) }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Gerät umbenennen") },
+        title = { Text("Gerät bearbeiten") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name, z. B. Wohnzimmer") }, singleLine = true)
                 if (tv.host.isNotEmpty()) SelectionContainer { Text("IP-Adresse: ${tv.host}", Modifier.padding(top = 12.dp)) }
+                TextButton(onHide, Modifier.padding(top = 8.dp)) { Text("Gerät ausblenden") }
             }
         },
         confirmButton = { TextButton({ onSave(name) }) { Text("Speichern") } },
