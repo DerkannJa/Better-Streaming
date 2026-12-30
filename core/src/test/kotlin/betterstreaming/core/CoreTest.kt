@@ -331,23 +331,36 @@ class CoreTest {
         assertEquals("Smart-TV", DialFinder.typeOf(""))
     }
 
-    @Test fun `YouTube per ADB nur mit aktiver App`() {
-        fun tv(vararg apps: String) = TvApps { c -> if (c.startsWith("pm")) apps.joinToString("\n") { "package:$it" } else if ("com.amazon.firetv.youtube" in c || "smarttube" in c) "Events injected: 1" else "" }
-        assertTrue(tv("com.x", "com.amazon.firetv.youtube").startYouTube())
-        assertTrue(tv("org.smarttube.stable").startYouTube())
-        assertFalse(tv("com.x").startYouTube())
+    /** Ein Fire TV, bei dem [works] sagt, welcher Startbefehl YouTube wirklich nach vorn bringt. */
+    private class Stick(vararg val apps: String, var front: String = "com.spocky.projengmenu", val works: (String) -> Boolean) {
+        val sent = mutableListOf<String>()
+        val tv = TvApps({}) { c ->
+            when {
+                c.startsWith("pm") -> apps.joinToString("\n") { "package:$it" }
+                "mWakefulness" in c -> "mWakefulness=Awake"
+                "ResumedActivity" in c -> "    mResumedActivity: ActivityRecord{1f2 u0 $front/.MainActivity t9}"
+                c.startsWith("am start") || c.startsWith("monkey") -> { sent += c; if (works(c)) { front = apps.last(); "Starting: Intent" } else "Error: Activity not started, unable to resolve Intent" }
+                else -> ""
+            }
+        }
     }
 
-    @Test fun `YouTube kommt aus dem Hintergrund nach vorn`() {
-        fun run(top: String): Pair<Boolean, Boolean> {
-            val sent = mutableListOf<String>()
-            val apps = TvApps({}) { c -> sent += c; when { c.startsWith("pm") -> "package:com.amazon.firetv.youtube"; "mWakefulness" in c -> "mWakefulness=Awake"; "ResumedActivity" in c -> top; c.startsWith("monkey") -> "Events injected: 1"; else -> "" } }
-            return apps.youTubeToFront() to sent.any { it.startsWith("monkey -p com.amazon.firetv.youtube") }
-        }
-        fun top(app: String) = "    mResumedActivity: ActivityRecord{1f2 u0 $app/.MainActivity t9}"
-        assertEquals(true to true, run(top("com.spocky.projengmenu")))
-        assertEquals(false to false, run(top("com.amazon.firetv.youtube")))
-        assertEquals(false to false, run(top("org.smarttube.stable")))
+    @Test fun `YouTube oeffnet das Video direkt, auch von Projectivy aus`() {
+        val stick = Stick("com.x", "com.amazon.firetv.youtube") { true }
+        assertEquals(TvApps.YouTube.OPENED, stick.tv.youTube("dQw4w9WgXcQ"))
+        assertEquals(listOf("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' -n com.amazon.firetv.youtube/dev.cobalt.app.MainActivity"), stick.sent)
+        assertEquals(TvApps.YouTube.ALREADY, stick.tv.youTube("dQw4w9WgXcQ")); assertEquals(1, stick.sent.size)
+    }
+
+    @Test fun `YouTube nimmt den naechsten Weg und nennt sonst den Grund`() {
+        val late = Stick("com.amazon.firetv.youtube") { "monkey" in it }
+        assertEquals(TvApps.YouTube.OPENED, late.tv.youTube("dQw4w9WgXcQ")); assertTrue(late.sent.last().startsWith("monkey"))
+        val smart = Stick("org.smarttube.stable") { "VIEW" in it }
+        assertEquals(TvApps.YouTube.OPENED, smart.tv.youTube("dQw4w9WgXcQ")); assertTrue(smart.sent.single().endsWith("-p org.smarttube.stable"))
+        assertEquals(TvApps.YouTube.MISSING, Stick("com.x") { true }.tv.youTube())
+        assertTrue("unable to resolve" in assertFailsWith<LoungeException> { Stick("com.amazon.firetv.youtube") { false }.tv.youTube() }.message!!)
+        // Eine fremde Zeichenkette kommt nicht in die Shell.
+        val odd = Stick("com.amazon.firetv.youtube") { true }; odd.tv.youTube("a';reboot'"); assertFalse(odd.sent.any { "reboot" in it })
     }
 
     @Test fun `Handy pendelt sich trotz Ladezeit auf den Fernseher ein`() {

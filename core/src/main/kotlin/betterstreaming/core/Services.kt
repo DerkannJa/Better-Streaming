@@ -242,23 +242,45 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
     private fun installed(options: String = "") =
         shell("pm list packages$options").lines().map { it.trim().removePrefix("package:") }.filter(PACKAGE::matches)
 
-    /** Startet die YouTube-App des Fernsehers, notfalls SmartTube. False, wenn keine aktive App da ist. */
-    fun startYouTube(): Boolean {
-        wake()
-        val active = installed(" -e")
-        val app = YOUTUBE.firstNotNullOfOrNull { part -> active.firstOrNull { part in it } } ?: return false
-        return start(app)
+    enum class YouTube { ALREADY, OPENED, MISSING }
+
+    /** Was gerade zu sehen ist; leer, wenn der Fire TV es nicht verrät. */
+    private fun front(): String {
+        val top = shell("dumpsys activity activities | grep -E 'ResumedActivity'").lines().firstOrNull { "ActivityRecord" in it }.orEmpty()
+        return Regex("""([A-Za-z0-9_.]+)/""").find(top)?.groupValues?.get(1).orEmpty()
     }
 
     /**
-     * Holt YouTube nach vorn, wenn dort gerade etwas anderes offen ist. Nach der Starttaste läuft die App unsichtbar weiter
-     * und gilt bei YouTube noch als verbunden. True nur, wenn sie dafür geöffnet werden musste.
+     * Bringt YouTube auf den Bildschirm, notfalls SmartTube, und gleich zum Video [video]. Nach der Starttaste läuft die App
+     * unsichtbar weiter und gilt bei YouTube noch als verbunden, deshalb zählt nur, was wirklich vorn ist. Nimmt der
+     * Fire TV einen Weg nicht an, folgt der nächste.
      */
-    fun youTubeToFront(): Boolean {
+    fun youTube(video: String? = null): YouTube {
         wake()
-        val top = shell("dumpsys activity activities | grep -E 'ResumedActivity'").lines().firstOrNull { "ActivityRecord" in it }.orEmpty()
-        val front = Regex("""([A-Za-z0-9_.]+)/""").find(top)?.groupValues?.get(1).orEmpty()
-        return YOUTUBE.none { it in front } && startYouTube()
+        if (YOUTUBE.any { it in front() }) return YouTube.ALREADY
+        val active = installed(" -e")
+        val app = YOUTUBE.firstNotNullOfOrNull { part -> active.firstOrNull { part in it } } ?: return YouTube.MISSING
+        val ways = buildList {
+            if (video != null && VIDEO.matches(video)) {
+                val view = "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$video'"
+                if ("firetv.youtube" in app) add("$view -n $app/dev.cobalt.app.MainActivity")
+                add("$view -p $app")
+            }
+            for (kind in listOf("LEANBACK_LAUNCHER", "LAUNCHER")) add("am start -a android.intent.action.MAIN -c android.intent.category.$kind -p $app")
+            for (kind in listOf("LEANBACK_LAUNCHER", "LAUNCHER")) add("monkey -p $app -c android.intent.category.$kind 1")
+        }
+        var why = ""
+        for (way in ways) {
+            val answer = shell(way)
+            if (listOf("Error", "Exception", "aborted").any { it in answer }) { why = answer.lines().firstOrNull { l -> listOf("Error", "Exception", "aborted").any { it in l } }.orEmpty().trim(); continue }
+            repeat(8) {
+                rest(500)
+                val now = front()
+                if (now.isEmpty() || YOUTUBE.any { it in now }) return YouTube.OPENED
+                why = "vorn bleibt $now"
+            }
+        }
+        throw LoungeException("YouTube lässt sich nicht öffnen (${why.take(140)})")
     }
 
     private fun start(app: String) = listOf("LEANBACK_LAUNCHER", "LAUNCHER").any {
@@ -356,6 +378,7 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
         val RELAY = Regex("""http://[0-9.]+:[0-9]+/[A-Za-z0-9_/.-]+""")
         val TYPE = Regex("""[A-Za-z0-9/-]+""")
         val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
+        val VIDEO = Regex("""[A-Za-z0-9_-]{6,20}""")
         val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
         val RECORD = Regex("""ActivityRecord\{(\w+)""")
         val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")

@@ -19,9 +19,8 @@ data class LinkState(val player: PlayerState = PlayerState(), val positionAt: Lo
 class TvLink(
     @Volatile var tv: Tv,
     deviceId: String,
-    private val startByAdb: (Tv) -> Boolean,
-    /** Holt eine unsichtbar laufende YouTube-App nach vorn; true, wenn das nötig war. */
-    private val toFront: (Tv) -> Boolean,
+    /** Öffnet YouTube dort per ADB, gleich mit dem Video. Null, wenn das Gerät kein Fire TV ist. */
+    private val openByAdb: (Tv, String?) -> TvApps.YouTube?,
     private val account: () -> Account?,
     private val onScreen: (String) -> Unit,
     private val onChange: (LinkState) -> Unit,
@@ -74,17 +73,36 @@ class TvLink(
 
     fun play(link: YouTubeLink, mode: PlayMode, done: (Exception?) -> Unit) = run(done) {
         val video = link.videoId
-        val now = mode == PlayMode.NOW || video == null
-        val moved = prepare(show = now)
-        when {
-            now -> {
-                client.play(link)
-                // Frisch nach vorn geholt, überhört die TV-App den ersten Befehl manchmal.
-                if (moved && video != null && !shows(video)) client.play(link)
-            }
-            mode == PlayMode.NEXT -> client.playNext(video!!)
-            else -> client.enqueue(video!!)
+        if (mode != PlayMode.NOW && video != null) {
+            prepare()
+            if (mode == PlayMode.NEXT) client.playNext(video) else client.enqueue(video)
+            return@run
         }
+        client.requireAccount()
+        var trouble: Exception? = null
+        val shown = if (tv.kind != Tv.Kind.DIAL) null else try { openByAdb(tv, video) } catch (e: Exception) { Log.w(TAG, "YouTube per ADB auf ${tv.title}", e); trouble = e; null }
+        if (shown == TvApps.YouTube.OPENED) return@run opened(link)
+        prepare()
+        client.play(link)
+        // Ohne ADB weiß niemand, ob YouTube zu sehen ist. Kommt das Video nicht an, zählt der Grund.
+        if (trouble != null && video != null && !shows(video)) error("${tv.title}: ${trouble.message ?: trouble.javaClass.simpleName}")
+    }
+
+    /** YouTube wurde gerade per ADB geöffnet und spielt schon; jetzt fehlt nur noch die Verbindung zum Steuern. */
+    private fun opened(link: YouTubeLink) {
+        client.close() // hängt noch an der alten, schlafenden App
+        val device = DialFinder.Device(tv.name, tv.address)
+        var id: String? = null
+        for (round in 1..20) {
+            Thread.sleep(if (round == 1) 2_500L else 1_000L)
+            id = runCatching { runningScreen(device) }.getOrNull()
+            if (id != null) break
+        }
+        if (id == null) error(if (link.videoId != null) "Das Video öffnet auf ${tv.title}, lässt sich von hier aber noch nicht steuern. $CODE_HINT" else "YouTube ist auf ${tv.title} offen, lässt sich aber nicht koppeln. $CODE_HINT")
+        client.use(Screen(id, tv.name))
+        client.connect()
+        // Läuft es schon, würde ein zweiter Befehl es nur von vorn beginnen.
+        if (link.videoId == null || link.startSeconds > 0 || !shows(link.videoId!!)) client.play(link)
     }
 
     private fun shows(video: String): Boolean {
@@ -119,34 +137,15 @@ class TvLink(
         work.shutdown()
     }
 
-    /** [show]: YouTube soll danach auch zu sehen sein. True, wenn es dafür erst nach vorn geholt wurde. */
-    private fun prepare(show: Boolean = false): Boolean {
+    private fun prepare() {
         client.requireAccount()
-        var moved = false
         val id = when (tv.kind) {
-            Tv.Kind.CODE -> tv.screenId
+            Tv.Kind.CODE -> tv.screenId.also { if (!client.isOnline(it)) error("${tv.title} ist nur per TV-Code gekoppelt, darüber lässt sich YouTube nicht öffnen. Bitte über das Cast-Symbol den Fire TV selbst wählen oder YouTube dort öffnen.") }
             Tv.Kind.CAST -> castScreen(launch = true) ?: error("YouTube startet auf ${tv.title} nicht")
-            Tv.Kind.DIAL -> {
-                val running = runningScreen(DialFinder.Device(tv.name, tv.address))
-                moved = running != null && show && runCatching { toFront(tv) }.onFailure { Log.i(TAG, "Nach vorn holen: $it") }.getOrDefault(false)
-                if (moved) awaken(running!!) else running ?: dialScreen()
-            }
+            Tv.Kind.DIAL -> runningScreen(DialFinder.Device(tv.name, tv.address)) ?: dialScreen()
         }
         client.use(Screen(id, tv.name))
         if (!client.connected || client.accountChanged()) client.connect()
-        return moved
-    }
-
-    /** Die alte Verbindung hängt noch an der schlafenden App; danach neu verbinden. */
-    private fun awaken(old: String): String {
-        client.close()
-        Thread.sleep(2_500)
-        repeat(12) {
-            val id = runCatching { runningScreen(DialFinder.Device(tv.name, tv.address)) ?: old.takeIf(client::isOnline) }.getOrNull()
-            if (id != null) return id
-            Thread.sleep(1_000)
-        }
-        return old
     }
 
     private fun castScreen(launch: Boolean) =
@@ -156,12 +155,12 @@ class TvLink(
     private fun dialScreen(): String {
         val device = DialFinder.Device(tv.name, tv.address)
         val code = UUID.randomUUID().toString()
-        val status = DialFinder.launch(device, code)
+        val status = runCatching { DialFinder.launch(device, code) }.onFailure { Log.i(TAG, "DIAL: $it") }.getOrDefault(0)
         if (status in 200..201) {
             client.close()
             repeat(20) {
                 Thread.sleep(1_000)
-                val id = DialFinder.screenId(device) ?: try { client.pairWith(code).id } catch (e: LoungeException) { null }
+                val id = runCatching { DialFinder.screenId(device) }.getOrNull() ?: try { client.pairWith(code).id } catch (e: LoungeException) { null }
                 if (id != null) {
                     Thread.sleep(1_500) // Die TV-App nimmt Befehle erst kurz nach der Anmeldung an.
                     return id.also(onScreen)
@@ -171,7 +170,7 @@ class TvLink(
         }
 
         Log.w(TAG, "${tv.title} lehnt den Start per DIAL ab: $status")
-        val started = runCatching { startByAdb(tv) }.onFailure { Log.i(TAG, "Start per ADB: $it") }.getOrDefault(false)
+        val started = runCatching { openByAdb(tv, null) }.onFailure { Log.i(TAG, "Start per ADB: $it") }.getOrNull().let { it == TvApps.YouTube.OPENED || it == TvApps.YouTube.ALREADY }
         if (tv.screenId.isEmpty()) error("${tv.title} lehnt den Start von YouTube ab (Code $status). $CODE_HINT")
         repeat(if (started) 15 else 1) {
             if (client.isOnline(tv.screenId)) return tv.screenId
@@ -181,7 +180,7 @@ class TvLink(
     }
 
     private fun runningScreen(device: DialFinder.Device): String? =
-        DialFinder.screenId(device) ?: tv.screenId.takeIf { it.isNotEmpty() && client.isOnline(it) }
+        runCatching { DialFinder.screenId(device) }.getOrNull() ?: tv.screenId.takeIf { it.isNotEmpty() && client.isOnline(it) }
 
     private fun run(done: (Exception?) -> Unit, block: () -> Unit) {
         if (closed) return done(IllegalStateException("${tv.title} ist abgewählt"))
