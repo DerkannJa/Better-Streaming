@@ -213,6 +213,13 @@ class StartTest {
         assertEquals("App verlassen", listOf(end), run(70_000) { _, _, _ -> null })
         assertTrue(ProfileHelper.matches(" luka ", "Luka")); assertFalse(ProfileHelper.matches("Luka empfiehlt", "Luka")); assertFalse(ProfileHelper.matches("", ""))
         assertTrue(ProfileHelper.asks("Wer schaut gerade?")); assertTrue(ProfileHelper.asks("Who’s Watching?")); assertFalse(ProfileHelper.asks("Weiterschauen"))
+        // Maße aus Lukas Screenshot der Profilauswahl (903 breit).
+        fun r(l: Int, t: Int, right: Int, b: Int) = android.graphics.Rect(l, t, right, b)
+        val spots = listOf(r(0, 0, 903, 2000), r(118, 638, 373, 893), r(517, 638, 772, 893), r(318, 1080, 573, 1335), r(53, 1716, 850, 1802))
+        assertEquals("Luka", 1, ProfileHelper.nearest(r(207, 920, 297, 960), spots, 903)); assertEquals("Lisa", 2, ProfileHelper.nearest(r(612, 920, 688, 960), spots, 903))
+        assertEquals("nie Verwalten", -1, ProfileHelper.nearest(r(207, 920, 297, 960), listOf(spots[0], spots[4]), 903))
+        assertTrue(ProfileHelper.asks("Wer möchte Crunchyroll nutzen?")); assertTrue(ProfileHelper.has("Profil Luka, Bild", "luka")); assertFalse(ProfileHelper.has("Lukas", "Luka"))
+        assertNull(ProfileHelper.problem(app)); ProfileHelper.name(app, "Luka"); assertTrue(ProfileHelper.problem(app)!!.startsWith("Profilwahl ist aus"))
         assertFalse("nicht eingerichtet", ProfileHelper.follow("https://a.b")); assertFalse(ProfileHelper.on(app))
         val info = app.packageManager.getServiceInfo(android.content.ComponentName(app, ProfileHelper::class.java), 0)
         assertEquals(android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE, info.permission)

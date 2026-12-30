@@ -75,7 +75,9 @@ object PhoneApps {
             val now = System.currentTimeMillis()
             val recent = now - prefs.getLong("zuletzt", 0) in 0..PAUSE
             prefs.edit().putLong("zuletzt", now).apply()
-            if (again || ProfileHelper.follow(url) || recent) return true
+            if (again || ProfileHelper.follow(url)) return true
+            ProfileHelper.problem(context)?.let { Toast.makeText(context.applicationContext, it, Toast.LENGTH_LONG).show() }
+            if (recent) return true
             val at = ways.indexOfFirst { it.first == used.first }
             offer(context.applicationContext, url, used.first, ways[(at + 1) % ways.size].first)
             return true
