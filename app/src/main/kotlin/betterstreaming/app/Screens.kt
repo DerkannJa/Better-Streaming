@@ -69,7 +69,15 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 val text = listOfNotNull(tv.type.takeIf { it != tv.title }, account, "aus".takeIf { ui.on[tv.key] == false }).joinToString(", ")
                 if (text.isNotEmpty()) Text(text)
             },
-            trailingContent = { IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") } },
+            trailingContent = {
+                val standard = tv.key in ui.standard
+                Row {
+                    IconToggleButton(standard, { remote.setStandard(tv, it) }) {
+                        Icon(if (standard) Icons.Default.Star else Icons.Default.StarBorder, "${tv.title} als Standardgerät", tint = if (standard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen") }
+                }
+            },
             leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = row,
@@ -82,6 +90,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
             Row(
                 Modifier.fillMaxWidth().toggleable(multi, role = Role.Switch) { on ->
                     multi = on
+                    if (on && ui.phone) remote.select(emptyList())
                     if (!on) {
                         remote.usePhone(false)
                         if (ui.selected.size > 1) remote.select(ui.selected.take(1))
@@ -96,7 +105,15 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 Switch(multi, onCheckedChange = null)
             }
             if (ui.searching && ui.active.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+            if (!ui.searching && ui.tvs.isNotEmpty() && ui.active.isEmpty()) Text("Gerade ist kein Fernseher an.", Modifier.padding(vertical = 12.dp))
             ui.active.forEach { row(it) }
+            if (!multi) ListItem(
+                headlineContent = { Text("Dieses Handy") },
+                supportingContent = { Text("Spielt hier ab, ohne Fernseher") },
+                leadingContent = { RadioButton(ui.phone, null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.selectable(ui.phone, role = Role.RadioButton) { remote.selectPhone(); onClose() },
+            )
             if (multi) ListItem(
                 headlineContent = { Text("Dieses Handy") },
                 supportingContent = { Text(if (ui.selected.isEmpty()) "Erst einen Fernseher ankreuzen" else "Läuft mit dem Fernseher mit") },
@@ -104,7 +121,6 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
             )
-            if (!ui.searching && ui.tvs.isNotEmpty() && ui.active.isEmpty()) Text("Gerade ist kein Gerät an.", Modifier.padding(vertical = 12.dp))
             // Ausgeschaltetes bleibt erreichbar: Ein Chromecast kann den Fernseher selbst einschalten.
             val off = ui.inactive.filter { ui.on[it.key] == false }
             if (off.isNotEmpty()) {
@@ -119,6 +135,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
                 val count = ui.selected.size + if (ui.withPhone) 1 else 0
                 Text(if (count == 1) "Fertig, 1 Gerät" else "Fertig, $count Geräte")
             }
+            if (ui.tvs.isNotEmpty()) Text("Mit Stern: wählt sich von selbst, wenn es als einziges an ist.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider(Modifier.padding(top = 16.dp))
             // Einmalig nötig, deshalb eingeklappt, solange Geräte da sind.
             val showCode = codeOpen || ui.tvs.isEmpty()
@@ -235,7 +252,7 @@ fun PlayChoice(tvName: String, onPick: (PlayMode) -> Unit, onClose: () -> Unit) 
 /** Öffnet die Geräteauswahl. Farbig, sobald ein Gerät gewählt ist. */
 @Composable
 fun CastButton(ui: RemoteUi, modifier: Modifier = Modifier, dark: Boolean = true, onClick: () -> Unit) {
-    val chosen = ui.selected.isNotEmpty()
+    val chosen = ui.ready
     IconButton(onClick, modifier.size(48.dp)) {
         if (ui.busy) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 2.dp, color = if (dark) MaterialTheme.colorScheme.primary else Color.Black)
         Icon(

@@ -1,7 +1,7 @@
 # Better Streaming
 
 Android-App: eine Oberfläche für alle Streamingdienste, mit YouTube-Steuerung wie früher.
-Fernseher einmal wählen, danach geht jedes Video dorthin. Auf dem Handy spielt nie etwas ersatzweise ab.
+Fernseher einmal wählen, danach geht jedes Video dorthin. Auf dem Handy spielt nur etwas, wenn du es selbst als Gerät wählst.
 
 Ziele: Fire TV, Chromecast und LG.
 
@@ -17,6 +17,8 @@ Ziele: Fire TV, Chromecast und LG.
 - Crunchyroll-Abgleich: trägt gesehene Folgen alle drei Stunden und beim Öffnen von selbst bei MyAnimeList ein, egal auf welchem Gerät sie liefen. Quelle ist der Verlauf auf crunchyroll.com (keine offizielle Schnittstelle), gelesen in einer unsichtbaren WebView mit eigener Anmeldung; der Zugangsschlüssel bleibt in der Seite. Liest beim ersten Mal den ganzen Verlauf, danach in 20er-Schritten bis zum letzten Abgleich. Lehnt MyAnimeList eine Serie ab, läuft der Rest weiter und sie steht mit Grund, Folge und Zeitraum unter „Übersprungen“; bei Bremsen setzt er nach 15 Minuten fort. Trägt Beginn und Ende aus dem Verlauf ein, auch über Geschätztes hinweg; es zählt der früheste belegte Tag aller übernommenen Accounts. Abgeschlossenes lässt sich in der App bewerten. Zählt nur hoch, verteilt durchgezählte Staffeln auf die Teile bei MyAnimeList (z. B. 86 Folge 12 = Teil 2 Folge 1), fasst Sprachfassungen zusammen, fragt bei unklaren Staffeln und zeigt beim ersten Mal eine Vorschau. Ein weiterer Account lässt sich einmalig übernehmen (eigenes WebView-Profil, danach geleert). Filme werden nicht abgeglichen. Bisher nur mit nachgebauter Seite geprüft.
 - Webvideos sind bisher nur mit nachgebauten Gegenstellen geprüft.
 - Geräteauswahl: zeigt nur, was an ist, der Rest steht eingeklappt darunter. Chromecast: laut eigener Meldung (HDMI-CEC). Fire TV: per ADB, falls schon freigegeben, sonst zählt Erreichbarkeit. Andere Fernseher: Erreichbarkeit. Am Gerät noch ungeprüft.
+- „Dieses Handy“ als Gerät: YouTube läuft auf der YouTube-Seite in der App (mit dem dort angemeldeten Konto), Webvideos in einem eigenen Player, andere Dienste öffnen ihre App. Gilt nie über einen Neustart hinaus. Am Gerät noch ungeprüft.
+- Standardgeräte (Stern in der Auswahl): Was einmal gewählt wurde, bekommt den Stern von selbst. Beim Öffnen wählt sich das einzige eingeschaltete Standardgerät selbst; bei keinem oder mehreren fragt die App beim ersten Abspielen. Eine Wahl von Hand gilt, bis die App 15 Minuten weg war; läuft schon etwas, wechselt nichts. Am Gerät noch ungeprüft.
 - Teilen: Links aus YouTube und den fünf Diensten.
 - Steuerung bei YouTube: Sperrbildschirm mit Lautstärke, Warteschlange (nur was über die App vorgemerkt wurde), Tempo, Untertitel, Einschlaftimer, Sponsorblöcke (SponsorBlock, gefragt wird nur mit dem Anfang der Prüfsumme).
 - Ist am Fire TV der Launcher Projectivy installiert, meldet die App neue Versionen und installiert sie auf Knopfdruck (GitHub-Releases von `spocky/miproja1`).

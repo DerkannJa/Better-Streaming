@@ -25,8 +25,8 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-/** Laufendes Webvideo. [exact]: Das Gerät meldet Stelle und Pause zurück (nur Chromecast). */
-data class WebUi(val video: WebVideo? = null, val names: String = "", val state: MediaState = MediaState(), val at: Long = 0, val exact: Boolean = false) {
+/** Laufendes Webvideo. [exact]: Das Gerät meldet Stelle und Pause zurück (nur Chromecast). [local]: Das Video spielt am Handy, unter dieser Adresse. */
+data class WebUi(val video: WebVideo? = null, val names: String = "", val state: MediaState = MediaState(), val at: Long = 0, val exact: Boolean = false, val local: String? = null) {
     fun positionNow() = state.position + if (state.status == Status.PLAYING) (SystemClock.elapsedRealtime() - at) / 1000.0 else 0.0
 }
 
@@ -54,8 +54,15 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
 
     @Synchronized
     fun play(video: WebVideo) {
+        if (remote.ui.value.detecting || !remote.ui.value.ready) return remote.whenReady { play(video) }
+        if (remote.ui.value.phone) {
+            stop()
+            val mine = ++run
+            // Auch hier über die Weitergabe: Sie schickt Herkunft und Cookies mit, die viele Seiten verlangen.
+            thread(isDaemon = true) { val url = relay.address(video, "127.0.0.1"); synchronized(this) { if (mine == run) live.value = WebUi(video, "Handy", local = url) } }
+            return
+        }
         val tvs = remote.ui.value.selected
-        if (tvs.isEmpty()) return remote.report("Kein Fernseher ausgewählt")
         // Der Fire TV beendet das alte Video selbst, bevor er das neue startet. Ein eigenes „stop“ käme zu spät und träfe das neue.
         stop(tvs.map { it.key }.toSet())
         val mine = ++run

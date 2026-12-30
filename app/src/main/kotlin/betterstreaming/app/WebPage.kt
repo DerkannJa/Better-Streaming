@@ -184,15 +184,16 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     fun send(video: WebVideo) {
         waiting = null; choosing = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage("pause") } }
-        if (ui.selected.isEmpty()) onPick() else cast.play(video)
+        cast.play(video) // fragt selbst nach dem Gerät, falls keins feststeht
     }
     DisposableEffect(Unit) { onDispose { signIn.close(); web.destroy() } }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
     LaunchedEffect(home) { if (home > 0) leave() }
-    LaunchedEffect(waiting, ui.selected.isEmpty()) { if (waiting != null && ui.selected.isEmpty()) onPick() }
-    LaunchedEffect(waiting, videos.isNotEmpty(), ui.selected.isEmpty()) {
-        if (waiting == null || ui.selected.isEmpty()) return@LaunchedEffect
+    val ready = ui.ready && !ui.detecting
+    LaunchedEffect(waiting, ui.ready, ui.detecting) { if (waiting != null && !ui.ready && !ui.detecting) onPick() }
+    LaunchedEffect(waiting, videos.isNotEmpty(), ready) {
+        if (waiting == null || !ready) return@LaunchedEffect
         if (videos.isEmpty()) { delay(20_000); waiting = null; remote.report("Noch kein Video gefunden. Tippe es auf der Seite einmal an."); return@LaunchedEffect }
         delay(1_200) // Übersicht und einzelne Qualitäten kommen kurz nacheinander.
         finds.videos.value.lastOrNull()?.let(::send) // Das erste der Seite ist das geteilte, spätere sind Vorschläge.
@@ -216,8 +217,9 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             window?.let { shown -> key(shown) { AndroidView({ (shown.parent as? ViewGroup)?.removeView(shown); shown }, Modifier.fillMaxSize().clipToBounds()) } }
         }
         if (opened && videos.isNotEmpty()) Button({ if (videos.size == 1) send(videos.first()) else choosing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp)) {
-            Icon(Icons.Default.Cast, null)
-            Text(if (videos.size == 1) "Am Fernseher abspielen" else "Am Fernseher abspielen (${videos.size} Videos)", Modifier.padding(start = 8.dp))
+            val label = if (ui.phone) "Am Handy abspielen" else "Am Fernseher abspielen"
+            Icon(if (ui.phone) Icons.Default.PlayArrow else Icons.Default.Cast, null)
+            Text(if (videos.size == 1) label else "$label (${videos.size} Videos)", Modifier.padding(start = 8.dp))
         }
     }
     if (choosing) VideoChoice(videos, ::send) { choosing = false }

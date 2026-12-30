@@ -14,6 +14,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -82,7 +83,10 @@ fun RemoteUi.withoutDoubles(): RemoteUi {
         tv.copy(alias = tv.alias.ifEmpty { merged.entries.firstOrNull { it.value == tv }?.key?.alias.orEmpty() })
     }
     fun current(tv: Tv) = (merged[tvs.firstOrNull { it.key == tv.key }] ?: tv).let { target -> kept.firstOrNull { it.key == target.key } ?: tv }
-    return copy(tvs = kept, selected = selected.map(::current).distinctBy { it.key })
+    return copy(
+        tvs = kept, selected = selected.map(::current).distinctBy { it.key },
+        standard = standard.map { key -> tvs.firstOrNull { it.key == key }?.let(::current)?.key ?: key }.toSet(),
+    )
 }
 
 enum class PlayMode { NOW, NEXT, LAST }
@@ -103,6 +107,14 @@ data class RemoteUi(
     val links: Map<String, LinkState> = emptyMap(),
     /** Multishare schließt dieses Handy ein. Gilt nur bis zum Beenden der App, nie stillschweigend beim nächsten Start. */
     val withPhone: Boolean = false,
+    /** Das Handy ist selbst das Ziel, ohne Fernseher. Gilt wie [withPhone] nie stillschweigend beim nächsten Start. */
+    val phone: Boolean = false,
+    /** Geräte, die sich von selbst auswählen, sobald genau eins davon an ist. */
+    val standard: Set<String> = emptySet(),
+    /** Beim Öffnen wird gerade geprüft, welches Standardgerät an ist. */
+    val detecting: Boolean = false,
+    /** Es soll etwas abspielen, aber kein Ziel steht fest: Auswahl zeigen. */
+    val asking: Boolean = false,
     val searching: Boolean = false,
     /** Je Gerät, ob es gerade an ist; fehlt, solange nicht geprüft. */
     val on: Map<String, Boolean> = emptyMap(),
@@ -117,15 +129,19 @@ data class RemoteUi(
 ) {
     val playing: Boolean get() = player.videoId != null && player.status in setOf(PlayerState.Status.PLAYING, PlayerState.Status.PAUSED, PlayerState.Status.BUFFERING, PlayerState.Status.AD)
     val title: String? get() = player.videoId?.let { titles[it] }
+    /** Ob feststeht, wo etwas abspielt. */
+    val ready: Boolean get() = phone || selected.isNotEmpty()
     val fireTvs: List<Tv> get() = selected.filter { it.kind == Tv.Kind.DIAL && it.type == "Fire TV" }
     /** Angezeigt wird das erste gewählte Gerät, auf dem etwas läuft. */
     val shown: LinkState get() = selected.mapNotNull { links[it.key] }.let { all -> all.firstOrNull { it.player.videoId != null } ?: all.firstOrNull() } ?: LinkState()
     val player: PlayerState get() = shown.player
-    /** Für die Auswahl: was an ist, dazu das schon Gewählte, damit es sich abwählen lässt. */
-    val active: List<Tv> get() = tvs.filter { on[it.key] == true || selected.any { s -> s.key == it.key } }
+    /** Für die Auswahl: was an ist, dazu das schon Gewählte, damit es sich abwählen lässt. Standardgeräte stehen vorn. */
+    val active: List<Tv> get() = tvs.filter { on[it.key] == true || selected.any { s -> s.key == it.key } }.sortedBy { it.key !in standard }
+    /** Was ohne Zutun gewählt wird: das einzige eingeschaltete Standardgerät. Bei keinem oder mehreren entscheidest du. */
+    val automatic: List<Tv> get() = tvs.filter { it.key in standard && on[it.key] == true }.takeIf { it.size == 1 }.orEmpty()
     val inactive: List<Tv> get() = tvs - active.toSet()
     val busy: Boolean get() = opening || selected.any { links[it.key]?.busy == true }
-    val names: String get() = (selected.map { it.title } + listOfNotNull("Handy".takeIf { withPhone })).joinToString(" + ")
+    val names: String get() = (selected.map { it.title } + listOfNotNull("Handy".takeIf { withPhone || phone })).joinToString(" + ")
 }
 
 /** Eine Fernsteuerung für die ganze App. Gewählte Fernseher bleiben gewählt, bis du sie wechselst. */
@@ -146,8 +162,82 @@ class TvRemote(private val app: Context) {
 
     fun report(text: String) = notify(text)
 
+    /** Auswahl von Hand. Was du wählst, wird Standardgerät, außer du hast ihm das genommen. */
     fun select(tvs: List<Tv>) {
-        state.update { it.copy(selected = tvs, withPhone = it.withPhone && tvs.isNotEmpty()) }
+        decided = true
+        val refused = prefs.getStringSet("keinStandard", emptySet()).orEmpty()
+        state.update { it.copy(standard = it.standard + (tvs.map(Tv::key) - refused)) }
+        choose(tvs)
+    }
+
+    /** Das Handy selbst als Ziel. */
+    fun selectPhone() { decided = true; choose(emptyList(), phone = true) }
+
+    fun setStandard(tv: Tv, on: Boolean) {
+        val refused = prefs.getStringSet("keinStandard", emptySet()).orEmpty()
+        prefs.edit().putStringSet("keinStandard", if (on) refused - tv.key else refused + tv.key).apply()
+        state.update { it.copy(standard = if (on) it.standard + tv.key else it.standard - tv.key) }
+        save()
+    }
+
+    // --- Standardgerät erkennen ---
+
+    /** Deine Wahl oder ein Start gilt, bis die App eine Weile weg war. Solange wechselt nichts von selbst. */
+    @Volatile private var decided = false
+    @Volatile private var leftAt = 0L
+
+    fun left() { leftAt = SystemClock.elapsedRealtime() }
+
+    /** Beim Öffnen: nachsehen, welches Standardgerät an ist. */
+    fun detect() {
+        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > AWAY) { decided = false; leftAt = 0 }
+        val known = state.value.tvs.filter { it.key in state.value.standard }
+        if (decided || known.isEmpty() || state.value.detecting) { search(); return resumeQuietly() }
+        val searching = state.value.searching
+        // Was vorhin an war, zählt nicht mehr.
+        state.update { it.copy(detecting = true, on = it.on - known.map(Tv::key).toSet()) }
+        // Erst wenn klar ist, ob dort schon etwas läuft, darf die Auswahl wechseln.
+        val asked = CountDownLatch(1)
+        resumeQuietly { asked.countDown() }
+        if (searching) known.forEach(::check) else search()
+        thread(isDaemon = true) {
+            val end = SystemClock.elapsedRealtime() + 6_000
+            while (SystemClock.elapsedRealtime() < end && (asked.count > 0 || known.any { k -> state.value.let { now -> now.tvs.any { it.key == k.key } && k.key !in now.on } })) Thread.sleep(50)
+            settle()
+            state.update { it.copy(detecting = false) }
+        }
+    }
+
+    private fun settle() {
+        val now = state.value
+        val app = app.applicationContext as? StreamingApp
+        if (decided || now.standard.isEmpty() || now.playing || now.opening || app?.webCast?.ui?.value?.video != null || app?.fire?.ui?.value != null) return
+        val tvs = now.automatic
+        if (now.phone || tvs.map { it.key } != now.selected.map { it.key }) choose(tvs)
+    }
+
+    // --- Erst wählen, dann starten ---
+
+    private var later: (() -> Unit)? = null
+
+    /** Führt [start] aus, sobald ein Ziel feststeht, und fragt danach, falls sich keins von selbst ergibt. */
+    internal fun whenReady(start: () -> Unit) {
+        if (state.value.detecting) {
+            notify("Suche Geräte …")
+            thread(isDaemon = true) { while (state.value.detecting) Thread.sleep(50); whenReady(start) }
+        } else if (state.value.ready) { decided = true; start() }
+        else { later = start; state.update { it.copy(asking = true) } }
+    }
+
+    /** Die Auswahl ist zu. */
+    fun asked() {
+        val start = later.also { later = null }
+        state.update { it.copy(asking = false) }
+        if (state.value.ready) start?.invoke()
+    }
+
+    private fun choose(tvs: List<Tv>, phone: Boolean = false) {
+        state.update { it.copy(selected = tvs, phone = phone, withPhone = it.withPhone && tvs.isNotEmpty()) }
         save()
         matchLinks()
         resumeQuietly()
@@ -194,6 +284,7 @@ class TvRemote(private val app: Context) {
 
     fun play(link: YouTubeLink, mode: PlayMode = PlayMode.NOW, done: () -> Unit = {}) {
         val names = state.value.names
+        decided = true
         if (mode == PlayMode.NOW) state.value.fireTvs.forEach(::wake)
         onAll(if (mode == PlayMode.NOW) "Spielt auf $names" else "In der Warteschlange auf $names", {
             // Geräte laden unterschiedlich schnell; danach einmal auf dieselbe Stelle bringen.
@@ -279,7 +370,13 @@ class TvRemote(private val app: Context) {
     }
 
     /** Für Kachel und Widget: Die App lief vielleicht gar nicht, deshalb erst verbinden. */
-    fun toggleFromOutside(orLast: Boolean, done: (String?) -> Unit) = resumeQuietly {
+    fun toggleFromOutside(orLast: Boolean, done: (String?) -> Unit) {
+        // Hat sich beim Öffnen nichts von selbst ergeben, gilt hier das zuletzt gewählte Gerät.
+        if (state.value.selected.isEmpty()) choose(remembered(state.value.tvs))
+        resumeQuietly { toggleNow(orLast, done) }
+    }
+
+    private fun toggleNow(orLast: Boolean, done: (String?) -> Unit) {
         val end = { done(state.value.notice?.text.takeIf { state.value.player.videoId == null }) }
         when {
             state.value.selected.isEmpty() -> done("Erst in der App einen Fernseher wählen")
@@ -408,10 +505,16 @@ class TvRemote(private val app: Context) {
 
     /** [find] sucht zu [url] kurz vor dem Start am Fire TV das bessere Ziel und darf blockieren. [page]: was am Handy aufgeht, falls es am Fernseher nicht geht; dort soll nichts von selbst abspielen. */
     fun open(service: Service, url: String?, page: String? = url, find: (String) -> String = { it }, done: () -> Unit = {}) {
+        if (state.value.detecting || !state.value.ready) return whenReady { open(service, url, page, find, done) }
+        if (state.value.phone) {
+            // Hier hast du das Handy ausdrücklich gewählt, also darf es die Folge selbst sein.
+            thread(isDaemon = true) { notify("${service.label} öffnet am Handy", PhoneLink(service, url?.let(find) ?: page), direct = true); done() }
+            return
+        }
+        decided = true
         val phone = PhoneLink(service, page)
         val turn = opened.incrementAndGet()
         val targets = state.value.selected
-        if (targets.isEmpty()) { notify("Kein Fernseher ausgewählt", phone); return done() }
         // Chromecast und Co. nehmen einen Dienst nur von dessen eigener App an.
         if (targets.none { it.type == "LG-Fernseher" || it.kind == Tv.Kind.DIAL && it.type == "Fire TV" }) {
             notify("${service.label}: in der App über das Cast-Symbol mit ${targets.joinToString(" und ") { it.title }} verbinden", phone, direct = !phone.plays)
@@ -487,6 +590,8 @@ class TvRemote(private val app: Context) {
             val on = runCatching { isOn(tv) }.onFailure { Log.i("BetterStreaming", "${tv.title} antwortet nicht: $it") }.getOrDefault(false)
             // Eine Prüfung der alten Adresse darf die neue nicht überschreiben.
             state.update { now -> if (now.tvs.any { it.key == tv.key && it.address == tv.address }) now.copy(on = now.on + (tv.key to on)) else now }
+            // Kam ein Standardgerät erst nach dem Öffnen dazu, zählt es auch noch.
+            if (!state.value.detecting) settle()
         }
     }
 
@@ -577,18 +682,23 @@ class TvRemote(private val app: Context) {
     private fun save() {
         val now = state.value
         val list = JSONArray(now.tvs.map { JSONObject().put("n", it.name).put("k", it.kind.name).put("a", it.address).put("s", it.screenId).put("t", it.type).put("i", it.id).put("l", it.alias) })
-        prefs.edit().putString("tvs", list.toString()).putString("selected", JSONArray(now.selected.map { it.key }).toString()).apply()
+        prefs.edit().putString("tvs", list.toString()).putString("standard", JSONArray(now.standard.toList()).toString())
+            .apply { if (now.selected.isNotEmpty()) putString("selected", JSONArray(now.selected.map { it.key }).toString()) }.apply()
     }
+
+    /** Das zuletzt gewählte Gerät; bleibt gemerkt, auch wenn gerade nichts gewählt ist. */
+    private fun remembered(tvs: List<Tv>) = keys("selected").mapNotNull { key -> tvs.firstOrNull { it.key == key } }
+    private fun keys(name: String) = JSONArray(prefs.getString(name, "[]")).let { list -> (0 until list.length()).map(list::getString) }
 
     private fun load(): RemoteUi = runCatching {
         val list = JSONArray(prefs.getString("tvs", "[]"))
         val tvs = (0 until list.length()).map { list.getJSONObject(it) }
             .map { Tv(it.getString("n"), Tv.Kind.valueOf(it.getString("k")), it.getString("a"), it.getString("s"), it.optString("t", "Smart-TV"), it.optString("i"), it.optString("l")) }
             .filterNot { DialFinder.isConsole(it.type) } // bis 0.3.47 gespeichert
-        val keys = JSONArray(prefs.getString("selected", "[]"))
         val queue = JSONArray(prefs.getString("queue", "[]"))
         RemoteUi(
-            tvs, (0 until keys.length()).mapNotNull { i -> tvs.firstOrNull { it.key == keys.getString(i) } },
+            tvs, remembered(tvs),
+            standard = keys(if (prefs.contains("standard")) "standard" else "selected").toSet(), // bis 0.3.48 gab es nur die Auswahl
             queue = (0 until queue.length()).map { Video(queue.getString(it)) }, skipSponsors = prefs.getBoolean("sponsors", true),
             last = prefs.getString("last", null)?.let { Video(it, prefs.getFloat("lastAt", 0f).toDouble()) },
         ).withoutDoubles()
@@ -597,4 +707,6 @@ class TvRemote(private val app: Context) {
     @Synchronized
     private fun deviceId(): String = prefs.getString("device", null)
         ?: UUID.randomUUID().toString().also { prefs.edit().putString("device", it).apply() }
+
+    private companion object { const val AWAY = 15 * 60_000L }
 }

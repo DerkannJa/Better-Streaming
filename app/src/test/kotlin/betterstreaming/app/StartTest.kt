@@ -454,7 +454,61 @@ class StartTest {
         val application = app as StreamingApp
         application.webCast.play(betterstreaming.core.WebVideo("https://a.b/1.mp4", "https://a.b/", "T"))
         assertNull(application.webCast.ui.value.video)
-        assertEquals("Kein Fernseher ausgewählt", application.remote.ui.value.notice?.text)
+        assertTrue(application.remote.ui.value.asking)
+        // Wer dann das Handy wählt, bekommt das Video dort, ohne noch einmal zu tippen.
+        application.remote.selectPhone(); application.remote.asked()
+        until({ application.webCast.ui.value }) { application.webCast.ui.value.local != null }
+        assertTrue(application.webCast.ui.value.local!!.startsWith("http://127.0.0.1:")); assertFalse(application.remote.ui.value.asking)
+        application.webCast.stop()
+        assertNull(application.webCast.ui.value.video)
+    }
+
+    @Test fun `Handy ist ein eigenes Ziel und bleibt es nicht nach dem Neustart`() {
+        val remote = TvRemote(app)
+        remote.selectPhone()
+        assertTrue(remote.ui.value.ready); assertEquals("Handy", remote.ui.value.names)
+        remote.open(Service.CRUNCHYROLL, "https://www.crunchyroll.com/watch/G1", "https://www.crunchyroll.com/series/S1")
+        until({ remote.ui.value }) { remote.ui.value.notice?.direct == true }
+        assertEquals("https://www.crunchyroll.com/watch/G1", remote.ui.value.notice?.phone?.url)
+        assertFalse(TvRemote(app).ui.value.ready)
+        remote.select(listOf(Tv("A", Tv.Kind.DIAL, "http://127.0.0.1:1/YouTube")))
+        assertFalse(remote.ui.value.phone)
+    }
+
+    @Test fun `Ohne eingeschalteten Fernseher bietet sich das Handy an`() {
+        val off = Tv("Aus", Tv.Kind.CAST, "10.0.0.2:8009")
+        val remote = (app as StreamingApp).remote
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { TvPicker(RemoteUi(tvs = listOf(off), on = mapOf(off.key to false)), remote) {} } } }
+            compose.onNodeWithText("Dieses Handy").performClick()
+            compose.waitForIdle(); assertTrue(remote.ui.value.phone)
+        }
+    }
+
+    @Test fun `Einziges eingeschaltetes Standardgeraet waehlt sich selbst, bei mehreren entscheidet der Nutzer`() {
+        fun server() = java.net.ServerSocket(0).also { s -> kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) s.accept().use { it.getInputStream().read(ByteArray(2048)); it.getOutputStream().write("HTTP/1.1 404 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) } } } }
+        val a = server(); val b = server(); val gone = java.net.ServerSocket(0).run { close(); localPort }
+        fun start(portA: Int, portB: Int, standard: String, chosen: String): TvRemote {
+            fun tv(n: String, port: Int) = """{"n":"$n","k":"DIAL","a":"http://127.0.0.1:$port/YouTube","s":""}"""
+            app.getSharedPreferences("streaming", Context.MODE_PRIVATE).edit().clear().putString("tvs", "[${tv("A", portA)},${tv("B", portB)}]").putString("standard", standard).putString("selected", chosen).commit()
+            return TvRemote(app).also { r -> r.detect(); until({ r.ui.value }) { !r.ui.value.detecting } }
+        }
+        val both = """["DIAL:A","DIAL:B"]"""; val onlyA = """["DIAL:A"]"""
+        // Zuletzt lief A, an ist nur B.
+        assertEquals("B", start(gone, b.localPort, both, onlyA).ui.value.names)
+        // Beide an: selbst wählen. Die Wahl gilt dann, auch wenn neu gesucht wird.
+        val many = start(a.localPort, b.localPort, both, onlyA)
+        assertFalse(many.ui.value.ready)
+        many.select(many.ui.value.tvs.take(1)); many.detect()
+        assertEquals("A", many.ui.value.names)
+        // Keins an: nichts gewählt, das zuletzt gewählte bleibt fürs Widget gemerkt.
+        val none = start(gone, gone, both, onlyA)
+        assertFalse(none.ui.value.ready); assertTrue("DIAL:A" in app.getSharedPreferences("streaming", Context.MODE_PRIVATE).getString("selected", "")!!)
+        // Ohne Stern wählt sich nichts, auch nicht nach einer Wahl von Hand.
+        val free = start(a.localPort, gone, both, "[]")
+        val tv = free.ui.value.selected.single(); free.setStandard(tv, false); free.select(listOf(tv))
+        assertFalse(tv.key in free.ui.value.standard); assertFalse(tv.key in TvRemote(app).ui.value.standard)
+        a.close(); b.close()
     }
 
     /** Nachgebautes MyAnimeList mit veränderlichem Stand. */
