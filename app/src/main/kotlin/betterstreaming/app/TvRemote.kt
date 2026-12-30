@@ -284,7 +284,9 @@ class TvRemote(private val app: Context) {
                 TvLink(tv, id, openByAdb = { to, video ->
                     if (to.type != "Fire TV") null else {
                         if (!trusts(to)) notify("${to.title}: Falls dort eine Nachfrage erscheint, „Immer zulassen“ bestätigen")
-                        fireTv(to) { shell -> TvApps(shell).youTube(video) }
+                        // Solange die App offen ist, steht meist schon eine Leitung; eine neue kostet rund eine Sekunde.
+                        val fast = if (video == null || !trusts(to)) null else runCatching { onLine(to) { TvApps(::shell).youTubeFast(video) } }.onFailure { Log.i("BetterStreaming", "Schneller Start: $it") }.getOrNull()
+                        fast ?: fireTv(to) { shell -> TvApps(shell).youTube(video) }
                     }
                 }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
@@ -317,7 +319,6 @@ class TvRemote(private val app: Context) {
     fun play(link: YouTubeLink, mode: PlayMode = PlayMode.NOW, done: () -> Unit = {}) {
         val names = state.value.names
         decided = true
-        if (mode == PlayMode.NOW) state.value.fireTvs.forEach(::wake)
         onAll(if (mode == PlayMode.NOW) "Spielt auf $names" else "In der Warteschlange auf $names", {
             // Geräte laden unterschiedlich schnell; danach einmal auf dieselbe Stelle bringen.
             link.videoId?.let { id ->
@@ -443,9 +444,6 @@ class TvRemote(private val app: Context) {
             notify(FireAccess.explain(tv.title, e))
         }
     }
-    /** Läuft die YouTube-App dort schon, startet das Video sonst unsichtbar hinter dem Bildschirmschoner. */
-    private fun wake(tv: Tv) { if (trusts(tv)) keys.execute { runCatching { line(tv).keys().press(FireKeys.Key.WAKE) }.onFailure { closeLine() } } }
-
     /** Solange eine Taste gehalten wird, fragt niemand den Stand ab; sonst käme das Loslassen zu spät an. */
     @Volatile internal var holding = false
         private set

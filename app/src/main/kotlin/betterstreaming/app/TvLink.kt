@@ -4,7 +4,9 @@ import android.os.SystemClock
 import android.util.Log
 import betterstreaming.core.*
 import java.util.UUID
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
 
 /** [positionAt]: Zeitpunkt, zu dem die Position galt; der Fernseher meldet sie nur bei Änderungen. */
@@ -71,17 +73,29 @@ class TvLink(
         onChange(next)
     }
 
-    fun play(link: YouTubeLink, mode: PlayMode, done: (Exception?) -> Unit) = run(done) {
+    fun play(link: YouTubeLink, mode: PlayMode, done: (Exception?) -> Unit) {
+        // Der Start wartet nicht in der Schlange hinter Abfragen bei YouTube, die gerade noch laufen.
+        val start = if (closed || tv.kind != Tv.Kind.DIAL || mode != PlayMode.NOW && link.videoId != null) null
+            else FutureTask { openByAdb(tv, link.videoId) }.also { thread(isDaemon = true, name = "tv-start", block = it::run) }
+        run(done) { play(link, mode, start) }
+    }
+
+    private fun play(link: YouTubeLink, mode: PlayMode, start: FutureTask<TvApps.YouTube?>?) {
         val video = link.videoId
         if (mode != PlayMode.NOW && video != null) {
             prepare()
             if (mode == PlayMode.NEXT) client.playNext(video) else client.enqueue(video)
-            return@run
+            return
         }
         client.requireAccount()
         var trouble: Exception? = null
-        val shown = if (tv.kind != Tv.Kind.DIAL) null else try { openByAdb(tv, video) } catch (e: Exception) { Log.w(TAG, "YouTube per ADB auf ${tv.title}", e); trouble = e; null }
-        if (shown == TvApps.YouTube.OPENED) return@run opened(link)
+        val shown = try { start?.get() } catch (e: ExecutionException) { Log.w(TAG, "YouTube per ADB auf ${tv.title}", e); trouble = e.cause as? Exception ?: e; null }
+        if (shown == TvApps.YouTube.OPENED) return opened(link)
+        // YouTube ist schon vorn und verbunden: gleich los. Nur wenn nichts ankommt, wird neu verbunden.
+        if (shown == TvApps.YouTube.ALREADY && client.connected && video != null) {
+            if (runCatching { client.play(link) }.isSuccess && shows(video)) return
+            client.close()
+        }
         prepare()
         client.play(link)
         // Ohne ADB weiß niemand, ob YouTube zu sehen ist. Kommt das Video nicht an, zählt der Grund.
@@ -101,12 +115,14 @@ class TvLink(
         if (id == null) error(if (link.videoId != null) "Das Video öffnet auf ${tv.title}, lässt sich von hier aber noch nicht steuern. $CODE_HINT" else "YouTube ist auf ${tv.title} offen, lässt sich aber nicht koppeln. $CODE_HINT")
         client.use(Screen(id, tv.name))
         client.connect()
-        // Läuft es schon, würde ein zweiter Befehl es nur von vorn beginnen.
-        if (link.videoId == null || link.startSeconds > 0 || !shows(link.videoId!!)) client.play(link)
+        // Läuft es schon, würde ein zweiter Befehl es nur von vorn beginnen. Beim Kaltstart meldet es sich spät.
+        val video = link.videoId
+        if (video == null || !shows(video, 15)) client.play(link)
+        else if (link.startSeconds > 0) client.seekTo(link.startSeconds.toDouble())
     }
 
-    private fun shows(video: String): Boolean {
-        repeat(40) { if (client.state.videoId == video) return true; Thread.sleep(200) }
+    private fun shows(video: String, seconds: Int = 8): Boolean {
+        repeat(seconds * 5) { if (client.state.videoId == video) return true; Thread.sleep(200) }
         return false
     }
 

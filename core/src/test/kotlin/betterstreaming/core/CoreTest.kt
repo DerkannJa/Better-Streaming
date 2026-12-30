@@ -352,6 +352,24 @@ class CoreTest {
         assertEquals(TvApps.YouTube.ALREADY, stick.tv.youTube("dQw4w9WgXcQ")); assertEquals(1, stick.sent.size)
     }
 
+    /** Führt den Befehl in einer echten Shell aus, mit nachgebauten Android-Befehlen. */
+    @Test fun `YouTube startet mit einem einzigen Befehl`() {
+        fun run(awake: String, front: String, start: String = "Starting: Intent"): Pair<TvApps.YouTube?, Int> {
+            var calls = 0; var now = front
+            val fake = { "dumpsys() { case \"\$1\" in power) echo '  mWakefulness=$awake';; *) echo '  mResumedActivity: ActivityRecord{1f2 u0 $now/.MainActivity t9}';; esac; }; am() { echo '$start'; }; " }
+            val tv = TvApps({}) { c ->
+                calls++
+                ProcessBuilder("sh", "-c", fake() + c).redirectErrorStream(true).start().inputStream.reader().readText().also { if ("Starting" in it) now = "com.amazon.firetv.youtube" }
+            }
+            return tv.youTubeFast("dQw4w9WgXcQ") to calls
+        }
+        assertEquals(TvApps.YouTube.OPENED to 2, run("Awake", "com.spocky.projengmenu")) // ein Start, eine Kontrolle danach
+        assertEquals(TvApps.YouTube.ALREADY to 1, run("Awake", "com.amazon.firetv.youtube"))
+        assertEquals(null to 1, run("Dreaming", "com.spocky.projengmenu"))
+        assertEquals(null to 1, run("Awake", "com.spocky.projengmenu", "Error: Activity class does not exist"))
+        assertNull(TvApps({}) { error("nichts davon darf in die Shell") }.youTubeFast("a';reboot'"))
+    }
+
     @Test fun `YouTube nimmt den naechsten Weg und nennt sonst den Grund`() {
         val late = Stick("com.amazon.firetv.youtube") { "monkey" in it }
         assertEquals(TvApps.YouTube.OPENED, late.tv.youTube("dQw4w9WgXcQ")); assertTrue(late.sent.last().startsWith("monkey"))

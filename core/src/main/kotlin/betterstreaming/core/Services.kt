@@ -251,6 +251,24 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
     }
 
     /**
+     * Der schnelle Weg für den Normalfall: prüfen und starten in einem einzigen Befehl. Jeder weitere kostet am Stick eine
+     * halbe Sekunde und mehr. Null, wenn der Fire TV schläft oder YouTube so nicht aufgeht; dann ist [youTube] dran.
+     */
+    fun youTubeFast(video: String): YouTube? {
+        if (!VIDEO.matches(video)) return null
+        val answer = shell(
+            "case \"${'$'}(dumpsys power | grep mWakefulness=)\" in *Awake*) ;; *) echo bs-schlaf; exit;; esac; " +
+                "case \"${'$'}(dumpsys activity activities | grep ResumedActivity | grep -m1 ActivityRecord)\" in ${YOUTUBE.joinToString("|") { "*$it*" }}) echo bs-vorn; exit;; esac; " +
+                "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$video' -n com.amazon.firetv.youtube/dev.cobalt.app.MainActivity 2>&1",
+        )
+        if ("bs-vorn" in answer) return YouTube.ALREADY
+        if ("Starting" !in answer || "Error" in answer || "Exception" in answer) return null
+        // Das Video lädt schon; hier geht es nur noch darum, ob es wirklich zu sehen ist.
+        repeat(8) { val now = front(); if (now.isEmpty() || YOUTUBE.any { it in now }) return YouTube.OPENED; rest(400) }
+        return null
+    }
+
+    /**
      * Bringt YouTube auf den Bildschirm, notfalls SmartTube, und gleich zum Video [video]. Nach der Starttaste läuft die App
      * unsichtbar weiter und gilt bei YouTube noch als verbunden, deshalb zählt nur, was wirklich vorn ist. Nimmt der
      * Fire TV einen Weg nicht an, folgt der nächste.
