@@ -56,7 +56,7 @@ private fun Choice(label: String, options: List<Pair<String, () -> Unit>>) = Box
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun QueueSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose) {
+internal fun QueueSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) = Sheet(onClose) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
         Text("Warteschlange", style = MaterialTheme.typography.titleLarge)
         Text(if (ui.queue.isEmpty()) "Nichts vorgemerkt. Läuft schon ein Video, fragt die App beim nächsten, ob es sofort oder danach kommen soll." else "Zeigt, was du über diese App vorgemerkt hast.", style = MaterialTheme.typography.bodySmall)
@@ -94,10 +94,10 @@ internal fun RemoteSheet(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onHold: (Tv, Key, Boolean) -> Unit = { _, _, _ -> }, fire: FireUi? = null, onSeek: (Double) -> Unit = {}, onClose: () -> Unit): Unit = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit, onHold: (Tv, Key, Boolean) -> Unit = { _, _, _ -> }, fire: FireUi? = null, onSeek: (Double) -> Unit = {}, onClose: () -> Unit): Unit = Sheet(onClose) {
     var chosen by remember { mutableStateOf(tvs.firstOrNull()) }
     var text by remember { mutableStateOf("") }
-    val tv = chosen ?: return@ModalBottomSheet
+    val tv = chosen ?: return@Sheet
     fun tap(key: Key) = onKey(tv) { press(key) }
     fun hold(key: Key, on: Boolean) = onHold(tv, key, on)
     Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {

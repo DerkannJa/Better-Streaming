@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -212,6 +214,13 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val phonePlays = ui.withPhone && ui.player.videoId != null
     val local = webUi.local
     val fullscreen = (phonePlays || local != null) && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Das kleine Video liegt über den Menüs, das große darunter.
+    val sheets = remember { Sheets() }
+    var area by remember { mutableStateOf(PaddingValues()) }
+    var tubeHeight by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val floor = sheets.top?.let { it - with(density) { (area.calculateTopPadding() + 8.dp).toPx() } }
+    CompositionLocalProvider(LocalSheets provides sheets) { Box(Modifier.fillMaxSize()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
@@ -229,6 +238,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
             }
         },
     ) { space ->
+        SideEffect { area = space }
         Column(Modifier.padding(space).consumeWindowInsets(space).fillMaxSize()) {
             // Quer gehalten füllt das Video das Handy.
             if (phonePlays) PhonePlayer(ui.shown, remote::report, if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9))
@@ -249,12 +259,13 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                         CastButton(ui) { onPicking(true) }
                     }
                 } }
-                here?.let { video ->
-                    PhoneTube(video, turn, small, { small = it; if (!it) onPage(Page.YOUTUBE) }, ui, { tube[0] = it }, { remote.report("Sponsor übersprungen") }, { onPicking(true) }, { onVisit(SharedPage(it, System.nanoTime())); small = true }, { here = null }, Modifier.fillMaxSize())
-                }
             }
         }
     }
+    here?.let { video ->
+        PhoneTube(video, turn, small, { small = it; if (!it) onPage(Page.YOUTUBE) }, ui, { tube[0] = it }, { remote.report("Sponsor übersprungen") }, { onPicking(true) }, { onVisit(SharedPage(it, System.nanoTime())); small = true }, { here = null }, Modifier.padding(area).fillMaxSize().zIndex(if (small) 2f else 0f), floor, { tubeHeight = it })
+    }
+    SheetHost(sheets, if (here != null && small) with(density) { tubeHeight.toDp() } + 16.dp else 0.dp, Modifier.zIndex(1f))
     if (!BuildConfig.DEBUG) { AllowUpdates(); AskUpdate() }
     if (keys && ui.fireTvs.isNotEmpty()) RemoteSheet(ui, remote) { onKeys(false) }
     if (picking) TvPicker(ui, remote) { onPicking(false); remote.asked(); if (!remote.ui.value.ready) waiting = null }
@@ -262,6 +273,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
     }
+    } }
 }
 
 /** Zwei Freigaben, je einmal: Updates installieren und darüber Bescheid geben. */

@@ -17,6 +17,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,9 +30,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -127,11 +130,12 @@ private class DragFrame(context: Context) : FrameLayout(context) {
 
 /**
  * YouTube-Video auf dem Handy, auf YouTubes eigener Seite und damit mit deinem Konto. Liegt über der übrigen App:
- * [turn] zählt die Starts, damit auch dasselbe Video noch einmal beginnt. Zeigt sich groß als ganze Videoseite, [small] als Fenster unten rechts, das beim Stöbern weiterläuft.
+ * [turn] zählt die Starts, damit auch dasselbe Video noch einmal beginnt. Zeigt sich groß als ganze Videoseite, [small] als frei beweglichem Fenster, das beim Stöbern weiterläuft.
+ * [floor]: Oberkante eines offenen Menüs, das Fenster rückt darüber. [onHeight]: Höhe des Fensters in Pixeln.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun PhoneTube(link: YouTubeLink, turn: Int, small: Boolean, onSmall: (Boolean) -> Unit, ui: RemoteUi, onState: (TubeState) -> Unit, onSkipped: () -> Unit, onPick: () -> Unit, onBrowse: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PhoneTube(link: YouTubeLink, turn: Int, small: Boolean, onSmall: (Boolean) -> Unit, ui: RemoteUi, onState: (TubeState) -> Unit, onSkipped: () -> Unit, onPick: () -> Unit, onBrowse: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier, floor: Float? = null, onHeight: (Float) -> Unit = {}) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -201,13 +205,26 @@ internal fun PhoneTube(link: YouTubeLink, turn: Int, small: Boolean, onSmall: (B
     LaunchedEffect(small) { shrink.animateTo(if (small) 1f else 0f, tween(220)) }
     BackHandler(!small) { if (canGoBack) web.goBack() else onSmall(true) }
     BackHandler(full.open) { full.close() }
+    var place by remember { mutableStateOf(FloatWindow.load(context)) }
+    val tellHeight by rememberUpdatedState(onHeight)
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
         val p = shrink.value
         val top = state.top.coerceAtLeast(0f) * density.density
         val height = ((state.bottom - state.top) * density.density).takeIf { it > 1f } ?: (w * 9 / 16)
-        val gap = with(density) { 12.dp.toPx() }
-        val end = with(density) { 220.dp.toPx() }.coerceAtMost(w * 0.6f) / w
+        val area = Size(w, h)
+        val ratio = height / w
+        // Rückt sanft über ein Menü und danach zurück, folgt dem Finger aber sofort.
+        val floorNow by rememberUpdatedState(floor)
+        val lift = remember { Animatable(0f) }
+        val rest = place.place(area, ratio)
+        val shift = place.place(area, ratio, floor).top - rest.top
+        LaunchedEffect(floor == null, small) { lift.animateTo(if (floor == null) 0f else 1f, tween(220)) }
+        val held = remember { floatArrayOf(0f) }
+        if (floor != null) held[0] = shift
+        val window = rest.translate(0f, held[0] * lift.value)
+        val end = window.width / w
+        LaunchedEffect(window.height) { tellHeight(window.height) }
         val scale = lerp(1f, end, p)
         frame.video = if (small) 0f..-1f else top..(top + height)
         frame.onDrag = { dy -> scope.launch { shrink.snapTo((dy / (h * 0.6f)).coerceIn(0f, 1f)) } }
@@ -216,13 +233,16 @@ internal fun PhoneTube(link: YouTubeLink, turn: Int, small: Boolean, onSmall: (B
         }
         with(density) {
             Box(
-                Modifier.offset { IntOffset(lerp(0f, w - w * end - gap, p).roundToInt(), lerp(0f, h - height * end - gap, p).roundToInt()) }
+                Modifier.offset { IntOffset(lerp(0f, window.left, p).roundToInt(), lerp(0f, window.top, p).roundToInt()) }
                     .size(lerp(w, w * end, p).toDp(), lerp(h, height * end, p).toDp()).clip(RoundedCornerShape(12.dp * p)),
             ) {
                 AndroidView({ frame }, Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(w.toDp(), h.toDp()).graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0f); scaleX = scale; scaleY = scale; translationY = -lerp(0f, top, p) * scale
                 })
-                if (small) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.15f)).clickable(onClickLabel = "Video groß zeigen") { onSmall(false) }) {
+                val room by rememberUpdatedState(area to ratio)
+                if (small) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.15f)).pointerInput(Unit) {
+                    detectTransformGestures { center, pan, zoom, _ -> place = place.moved(room.first, room.second, pan, zoom, center, floorNow); place.save(context) }
+                }.clickable(onClickLabel = "Video groß zeigen") { onSmall(false) }) {
                     IconButton(onClose, Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Close, "Video schließen", tint = Color.White) }
                     IconButton({ web.evaluateJavascript("(v => v && (v.paused ? v.play() : v.pause()))(document.querySelector('#movie_player video, video'))", null) }, Modifier.align(Alignment.Center)) {
                         Icon(if (state.paused) Icons.Default.PlayArrow else Icons.Default.Pause, if (state.paused) "Weiter" else "Pause", Modifier.size(36.dp), tint = Color.White)

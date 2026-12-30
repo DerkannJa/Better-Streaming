@@ -336,6 +336,61 @@ class StartTest {
         }
     }
 
+    @Test fun `Kleines Video laesst sich schieben und ziehen und weicht Menues aus`() {
+        val area = androidx.compose.ui.geometry.Size(1000f, 2000f); val r = 9f / 16; val o = androidx.compose.ui.geometry.Offset.Zero
+        val start = FloatWindow(); val a = start.place(area, r)
+        assertEquals(1000f, a.right, .5f); assertEquals(2000f, a.bottom, .5f)
+        val up = start.moved(area, r, androidx.compose.ui.geometry.Offset(-100f, -300f), 1f, o); val b = up.place(area, r)
+        assertEquals(a.left - 100, b.left, .5f); assertEquals(a.top - 300, b.top, .5f)
+        val far = up.moved(area, r, androidx.compose.ui.geometry.Offset(-9000f, -9000f), 1f, o).place(area, r); assertEquals(0f, far.left, .1f); assertEquals(0f, far.top, .1f)
+        val big = up.moved(area, r, o, 1.3f, b.size.let { androidx.compose.ui.geometry.Offset(it.width / 2, it.height / 2) }).place(area, r)
+        assertEquals(b.width * 1.3f, big.width, 1f); assertEquals("wächst um die Finger", b.center.y, big.center.y, 1f)
+        assertEquals("höchstens volle Breite", 1000f, start.moved(area, r, o, 9f, o).place(area, r).width, .5f)
+        assertEquals("nicht winzig", 350f, start.moved(area, r, o, .1f, o).place(area, r).width, .5f)
+        assertEquals("über dem Menü", 900f, start.place(area, r, 900f).bottom, .5f); assertEquals("oben bleibt es", b.top.coerceAtMost(far.top), far.top, .1f)
+        assertTrue("hochkant passt", start.moved(area, 16f / 9, o, 9f, o).place(area, 16f / 9).height <= 1601f)
+        up.save(app); assertEquals(up, FloatWindow.load(app)); app.getSharedPreferences("fenster", 0).edit().clear().commit()
+    }
+
+    @Test fun `Kleines Video folgt den Fingern und bleibt antippbar`() {
+        app.getSharedPreferences("fenster", 0).edit().clear().commit()
+        var floor by mutableStateOf<Float?>(null); val said = mutableListOf<String>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { PhoneTube(YouTubeLink("aqz-KE-bpKQ", null, 0), 1, true, { said += "klein $it" }, RemoteUi(phone = true), {}, {}, {}, {}, { said += "zu" }, floor = floor) } } }
+            val node = compose.onNode(hasClickAction() and hasAnyChild(hasContentDescription("Video schließen")))
+            fun at() = node.fetchSemanticsNode().boundsInRoot
+            val a = at()
+            node.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(-6f, -12f)) }; up() }; compose.waitForIdle()
+            val b = at(); assertTrue("$a $b", b.top < a.top - 60 && b.left < a.left - 30); assertEquals(a.width, b.width, 1f)
+            node.performTouchInput { down(0, center); down(1, center + androidx.compose.ui.geometry.Offset(30f, 0f)); repeat(10) { moveBy(1, androidx.compose.ui.geometry.Offset(4f, 0f)) }; up(0); up(1) }; compose.waitForIdle()
+            val c = at(); assertTrue("$b $c", c.width > b.width * 1.15f)
+            assertEquals("Ziehen ist kein Tipp", emptyList<String>(), said)
+            floor = 200f; compose.waitForIdle(); assertTrue("${at()}", at().bottom <= 201f)
+            floor = null; compose.waitForIdle(); assertEquals(c.top, at().top, 2f)
+        }
+        app.getSharedPreferences("fenster", 0).edit().clear().commit()
+    }
+
+    @Test fun `Menue liegt unter dem kleinen Video und meldet seine Oberkante`() {
+        val sheets = Sheets(); var shown by mutableStateOf(true)
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { androidx.compose.runtime.CompositionLocalProvider(LocalSheets provides sheets) {
+                androidx.compose.foundation.layout.Box {
+                    if (shown) Sheet({ shown = false }) { androidx.compose.material3.Text("Beschreibung") }
+                    SheetHost(sheets, androidx.compose.ui.unit.Dp(100f))
+                }
+            } } } }
+            compose.onNodeWithText("Beschreibung").assertIsDisplayed(); compose.waitForIdle(); assertTrue(sheets.top!! > 100)
+            s.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+            compose.onNodeWithText("Beschreibung").assertDoesNotExist(); assertNull(sheets.top); assertFalse(shown)
+        }
+    }
+
+    @Test fun `Auf X und TikTok spielt das Handy auf der Seite`() {
+        assertTrue(isFeed("https://x.com/a/status/1")); assertTrue(isFeed("https://www.tiktok.com/@a")); assertTrue(isFeed("https://m.instagram.com/"))
+        assertFalse(isFeed("https://netflix.com/")); assertFalse(isFeed("https://xx.com/")); assertFalse(isFeed("https://www.arte.tv/")); assertFalse(isFeed(null)); assertFalse(isFeed("about:blank"))
+    }
+
     @Test fun `Chromecast erscheint nur einmal`() {
         val cast = Tv("Schlafzimmer", Tv.Kind.CAST, "10.0.0.5:8009", type = "Chromecast", id = "aabb01")
         val sameId = Tv("Schlafzimmer", Tv.Kind.DIAL, "http://10.0.0.9:8008/apps/YouTube", type = "Google-Fernseher", id = "uuid:AABB-01", alias = "Bett")

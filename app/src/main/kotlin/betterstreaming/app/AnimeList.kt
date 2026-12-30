@@ -216,7 +216,7 @@ private fun MalSetup(anime: AnimeList, onLogin: (String) -> Unit, onClose: () ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AddAnime(anime: AnimeList, start: String = "", title: String = "Anime suchen", onPick: (Anime) -> Unit = { anime.watched(it, it.watched) }, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+internal fun AddAnime(anime: AnimeList, start: String = "", title: String = "Anime suchen", onPick: (Anime) -> Unit = { anime.watched(it, it.watched) }, onClose: () -> Unit) = Sheet(onClose) {
     var text by remember { mutableStateOf(start) }
     var found by remember { mutableStateOf(emptyList<Anime>()) }
     var status by remember { mutableStateOf<String?>(null) }

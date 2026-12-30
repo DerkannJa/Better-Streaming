@@ -84,7 +84,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
             modifier = row,
         )
     }
-    ModalBottomSheet(onDismissRequest = onClose) {
+    Sheet(onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
             Text("Abspielen auf", style = MaterialTheme.typography.titleLarge)
             if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> FilledTonalButton(open, Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)) { Text("Fernbedienung für ${ui.fireTvs.joinToString(" und ") { it.title }}") } }
@@ -253,7 +253,7 @@ private fun RenameDialog(tv: Tv, onSave: (String) -> Unit, onHide: () -> Unit, o
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayChoice(tvName: String, onPick: (PlayMode) -> Unit, onClose: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onClose) {
+    Sheet(onClose) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Auf $tvName", style = MaterialTheme.typography.titleLarge)
             Button({ onPick(PlayMode.NOW) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Jetzt abspielen") }

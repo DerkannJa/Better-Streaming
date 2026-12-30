@@ -110,7 +110,7 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onImdb: (String) -> Unit, onOpen: (Service, String) -> Unit, onClose: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onClose) {
+    Sheet(onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             TitleRow(title, remembered, false, onRemember, onTrailer = onTrailer, onImdb = onImdb, onOpen = onOpen)
             if (title.details.text.isNotEmpty()) Text(title.details.text, style = MaterialTheme.typography.bodyMedium)

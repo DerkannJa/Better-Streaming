@@ -136,6 +136,9 @@ internal const val FIND_VIDEOS = """
 
 internal val SITES = listOf("TikTok" to "https://www.tiktok.com/", "X" to "https://x.com/", "Instagram" to "https://www.instagram.com/", "ARD" to "https://www.ardmediathek.de/", "ZDF" to "https://www.zdf.de/", "Arte" to "https://www.arte.tv/de/")
 
+/** Seiten zum Durchwischen: Am Handy läuft das Video dort, wo man es antippt, ohne eigenen Player. */
+internal fun isFeed(url: String?) = url != null && Uri.parse(url).host?.lowercase().let { h -> h != null && listOf("x.com", "twitter.com", "tiktok.com", "instagram.com").any { h == it || h.endsWith(".$it") } }
+
 /** Adresse oder Suchbegriff. */
 internal fun address(text: String): String {
     val t = text.trim()
@@ -215,6 +218,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             // Läuft am Handy schon ein Webvideo, geht ein neu angetipptes in denselben Player.
             fun onTap() {
                 val playing = cast.ui.value.takeIf { it.local != null }?.video ?: return
+                if (isFeed(page)) return cast.stop()
                 scope.launch {
                     delay(1_200)
                     if (cast.ui.value.video != playing) return@launch
@@ -281,6 +285,12 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
         cast.play(video) // fragt selbst nach dem Gerät, falls keins feststeht
     }
     change[0] = ::send
+    // Auf solchen Seiten geht ein Video nur an den Fernseher; ist das Handy gewählt, fragt die App nach dem Gerät.
+    var later by remember { mutableStateOf<WebVideo?>(null) }
+    val feed = ui.phone && isFeed(web.url)
+    fun toTv(video: WebVideo) { if (ui.phone && isFeed(web.url)) { choosing = false; later = video; onPick() } else send(video) }
+    LaunchedEffect(later) { if (later != null) { delay(60_000); later = null } }
+    LaunchedEffect(later, ui.phone, ui.ready) { later?.takeIf { ui.ready && !ui.phone }?.let { later = null; send(it) } }
     DisposableEffect(Unit) { onDispose { signIn.close(); web.destroy() } }
     LaunchedEffect(visible) { if (visible) ads.prepare() }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
@@ -331,14 +341,14 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
             }
             window?.let { shown -> key(shown) { AndroidView({ (shown.parent as? ViewGroup)?.removeView(shown); shown }, Modifier.fillMaxSize().clipToBounds()) } }
         }
-        if (opened && videos.isNotEmpty()) Button({ if (videos.size == 1) send(videos.first()) else choosing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp)) {
-            val label = if (ui.phone) "Am Handy abspielen" else "Am Fernseher abspielen"
-            Icon(if (ui.phone) Icons.Default.PlayArrow else Icons.Default.Cast, null)
+        if (opened && videos.isNotEmpty()) Button({ if (videos.size == 1) toTv(videos.first()) else choosing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(56.dp)) {
+            val label = if (ui.phone && !feed) "Am Handy abspielen" else "Am Fernseher abspielen"
+            Icon(if (ui.phone && !feed) Icons.Default.PlayArrow else Icons.Default.Cast, null)
             Text(if (videos.size == 1) label else "$label (${videos.size} Videos)", Modifier.padding(start = 8.dp))
         }
     }
     saving?.let { BookmarkDialog(it, marks) { saving = null } }
-    if (choosing) VideoChoice(videos, ::send) { choosing = false }
+    if (choosing) VideoChoice(videos, ::toTv) { choosing = false }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -366,7 +376,7 @@ private fun Start(marks: Bookmarks, onOpen: (String) -> Unit) = Column(Modifier.
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun VideoChoice(videos: List<WebVideo>, onPick: (WebVideo) -> Unit, onClose: () -> Unit) = ModalBottomSheet(onDismissRequest = onClose) {
+internal fun VideoChoice(videos: List<WebVideo>, onPick: (WebVideo) -> Unit, onClose: () -> Unit) = Sheet(onClose) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
         Text("Welches Video?", style = MaterialTheme.typography.titleLarge)
         Text("Das zuletzt gestartete steht oben.", style = MaterialTheme.typography.bodySmall)
