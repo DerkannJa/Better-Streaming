@@ -17,6 +17,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -697,6 +698,36 @@ class StartTest {
         assertTrue(application.webCast.ui.value.local!!.startsWith("http://127.0.0.1:")); assertFalse(application.remote.ui.value.asking)
         application.webCast.stop()
         assertNull(application.webCast.ui.value.video)
+    }
+
+    /** Liest dieselbe Struktur, die Android dem Passwortmanager gibt. */
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun `Passwortmanager sieht die Webseite neben der Adresszeile`() {
+        class Page(c: Context) : android.view.View(c) {
+            init { importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES }
+            override fun onProvideAutofillVirtualStructure(structure: android.view.ViewStructure, flags: Int) = structure.setWebDomain("example.com")
+        }
+        fun domains(): List<String> {
+            var found = emptyList<String>()
+            ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+                s.onActivity { it.setContent { androidx.compose.foundation.layout.Column {
+                    androidx.compose.material3.OutlinedTextField("", {})
+                    androidx.compose.ui.viewinterop.AndroidView(::Page, androidx.compose.ui.Modifier.fillMaxSize())
+                } } }
+                compose.waitForIdle()
+                s.onActivity { a ->
+                    val all = android.app.assist.AssistStructure::class.java.getDeclaredConstructor(android.app.Activity::class.java, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType).apply { isAccessible = true }.newInstance(a, true, 0)
+                    fun read(n: android.app.assist.AssistStructure.ViewNode): List<String> = listOfNotNull(n.webDomain) + (0 until n.childCount).flatMap { read(n.getChildAt(it)) }
+                    found = (0 until all.windowNodeCount).flatMap { read(all.getWindowNodeAt(it).rootViewNode) }
+                }
+            }
+            return found
+        }
+        val flags = androidx.compose.ui.ComposeUiFlags
+        assertFalse(flags.isSemanticAutofillEnabled)
+        assertEquals(listOf("example.com"), domains())
+        // Gegenprobe: Wird das hier einmal gefunden, hat Compose den Fehler behoben, und der Schalter kann weg.
+        try { flags.isSemanticAutofillEnabled = true; assertEquals(emptyList<String>(), domains()) } finally { flags.isSemanticAutofillEnabled = false }
     }
 
     @Test fun `Nach dem Wischen kommt genau das gezeigte Video`() {

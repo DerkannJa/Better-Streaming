@@ -39,8 +39,12 @@ class StreamingApp : Application() {
     val ads by lazy { AdBlock(this) }
     val projectivy by lazy { Projectivy(this, remote) }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Sonst meldet Compose Android nur seine eigenen Textfelder, etwa die Adresszeile, und verdeckt die Webseite
+        // darunter: Bitwarden und andere Passwortmanager sähen deren Anmeldefelder nie. Eigene Anmeldefelder hat die App nicht.
+        androidx.compose.ui.ComposeUiFlags.isSemanticAutofillEnabled = false
         remote = TvRemote(this)
         Watch(this, remote)
         if (!BuildConfig.DEBUG) { Updates.schedule(this); Watchlist.schedule(this); CrunchySync.schedule(this) }
