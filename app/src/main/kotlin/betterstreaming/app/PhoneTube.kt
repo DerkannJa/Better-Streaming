@@ -17,6 +17,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,13 +32,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -209,39 +215,51 @@ internal fun PhoneTube(link: YouTubeLink, turn: Int, small: Boolean, onSmall: (B
     val tellHeight by rememberUpdatedState(onHeight)
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
-        val p = shrink.value
         val top = state.top.coerceAtLeast(0f) * density.density
         val height = ((state.bottom - state.top) * density.density).takeIf { it > 1f } ?: (w * 9 / 16)
         val area = Size(w, h)
         val ratio = height / w
         // Rückt sanft über ein Menü und danach zurück, folgt dem Finger aber sofort.
+        // Lage und Größe werden erst beim Zeichnen gelesen: Beim Ziehen wird nur verschoben, nichts neu aufgebaut oder angeordnet.
         val floorNow by rememberUpdatedState(floor)
         val lift = remember { Animatable(0f) }
-        val rest = place.place(area, ratio)
-        val shift = place.place(area, ratio, floor).top - rest.top
         LaunchedEffect(floor == null, small) { lift.animateTo(if (floor == null) 0f else 1f, tween(220)) }
         val held = remember { floatArrayOf(0f) }
-        if (floor != null) held[0] = shift
-        val window = rest.translate(0f, held[0] * lift.value)
-        val end = window.width / w
-        LaunchedEffect(window.height) { tellHeight(window.height) }
-        val scale = lerp(1f, end, p)
+        fun window(): Rect {
+            val rest = place.place(area, ratio)
+            if (floor != null) held[0] = place.place(area, ratio, floor).top - rest.top
+            return rest.translate(0f, held[0] * lift.value)
+        }
+        LaunchedEffect(area, ratio) { snapshotFlow { place.place(area, ratio).height }.collect { tellHeight(it) } }
         frame.video = if (small) 0f..-1f else top..(top + height)
         frame.onDrag = { dy -> scope.launch { shrink.snapTo((dy / (h * 0.6f)).coerceIn(0f, 1f)) } }
         frame.onDrop = { dy, speed ->
             if (dy > h * 0.15f || speed > 1_200 && dy > 0) resize(true) else scope.launch { shrink.animateTo(0f, tween(180)) }
         }
         with(density) {
+            // Die Seite behält ihre Größe und wird nur beschnitten, verkleinert und verschoben.
+            val cut = remember(top, height, w, h) { FloatShape(top, height) { shrink.value } }
+            AndroidView({ frame }, Modifier.size(w.toDp(), h.toDp()).graphicsLayer {
+                val p = shrink.value; val box = window(); val scale = lerp(1f, box.width / w, p)
+                transformOrigin = TransformOrigin(0f, 0f); scaleX = scale; scaleY = scale
+                translationX = lerp(0f, box.left, p); translationY = lerp(0f, box.top, p) - lerp(0f, top, p) * scale
+                shape = cut; clip = p > 0f
+            })
             Box(
-                Modifier.offset { IntOffset(lerp(0f, window.left, p).roundToInt(), lerp(0f, window.top, p).roundToInt()) }
-                    .size(lerp(w, w * end, p).toDp(), lerp(h, height * end, p).toDp()).clip(RoundedCornerShape(12.dp * p)),
+                Modifier.layout { m, _ ->
+                    val box = window(); val it = m.measure(Constraints.fixed(box.width.roundToInt(), box.height.roundToInt()))
+                    layout(it.width, it.height) { val now = window(); it.placeWithLayer(IntOffset(now.left.roundToInt(), now.top.roundToInt())) }
+                },
             ) {
-                AndroidView({ frame }, Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(w.toDp(), h.toDp()).graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f); scaleX = scale; scaleY = scale; translationY = -lerp(0f, top, p) * scale
-                })
                 val room by rememberUpdatedState(area to ratio)
-                if (small) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.15f)).pointerInput(Unit) {
-                    detectTransformGestures { center, pan, zoom, _ -> place = place.moved(room.first, room.second, pan, zoom, center, floorNow); place.save(context) }
+                if (small) Box(Modifier.matchParentSize().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.15f)).pointerInput(Unit) {
+                    detectTransformGestures { center, pan, zoom, _ -> place = place.moved(room.first, room.second, pan, zoom, center, floorNow) }
+                }.pointerInput(Unit) {
+                    // Solange der Finger liegt: volle Bildrate des Displays. Gemerkt wird die Lage erst beim Loslassen.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false); smooth(context as? Activity, true)
+                        try { do { val e = awaitPointerEvent(PointerEventPass.Final) } while (e.changes.any { it.pressed }) } finally { smooth(context as? Activity, false); place.save(context) }
+                    }
                 }.clickable(onClickLabel = "Video groß zeigen") { onSmall(false) }) {
                     IconButton(onClose, Modifier.align(Alignment.TopEnd)) { Icon(Icons.Default.Close, "Video schließen", tint = Color.White) }
                     IconButton({ web.evaluateJavascript("(v => v && (v.paused ? v.play() : v.pause()))(document.querySelector('#movie_player video, video'))", null) }, Modifier.align(Alignment.Center)) {

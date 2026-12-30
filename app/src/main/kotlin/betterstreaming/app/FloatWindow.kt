@@ -1,9 +1,18 @@
 package betterstreaming.app
 
+import android.app.Activity
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 
 /** Lage und Breite des kleinen Videos als Anteil am freien Platz, damit beides auch nach dem Drehen passt. */
 internal data class FloatWindow(val width: Float = 0.62f, val x: Float = 1f, val y: Float = 1f) {
@@ -42,4 +51,21 @@ internal data class FloatWindow(val width: Float = 0.62f, val x: Float = 1f, val
         private fun prefs(context: Context) = context.getSharedPreferences("fenster", Context.MODE_PRIVATE)
         fun load(context: Context) = prefs(context).run { FloatWindow().let { FloatWindow(getFloat("breite", it.width), getFloat("x", it.x), getFloat("y", it.y)) } }
     }
+}
+
+/** Schneidet aus der ganzen Videoseite nach und nach nur das Bild aus. [part]: 0 ganze Seite, 1 nur das Bild. */
+internal class FloatShape(private val top: Float, private val height: Float, private val part: () -> Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val p = part()
+        return Outline.Rounded(RoundRect(0f, lerp(0f, top, p), size.width, lerp(size.height, top + height, p), CornerRadius(with(density) { 20.dp.toPx() } * p)))
+    }
+}
+
+/** Bittet das Display um seine höchste Bildrate; WebViews mit Video halten es sonst gern bei 60 oder weniger. */
+internal fun smooth(activity: Activity?, on: Boolean) {
+    val window = activity?.window ?: return
+    @Suppress("DEPRECATION") val display = window.windowManager.defaultDisplay
+    val now = display.mode
+    val best = if (on) display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxOfOrNull { it.refreshRate } ?: 0f else 0f
+    window.attributes = window.attributes.apply { preferredRefreshRate = best }
 }
