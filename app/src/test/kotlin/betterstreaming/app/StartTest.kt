@@ -59,7 +59,7 @@ class StartTest {
 
     @Test fun `Multishare und Dienste sind erreichbar`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("App am Fernseher öffnen").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen")); compose.onNodeWithText("App am Fernseher öffnen").performClick()
             compose.onNodeWithTag("titel").performScrollToNode(hasText("Crunchyroll")); compose.onNodeWithText("Crunchyroll").assertExists()
             compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Multishare").performClick()
@@ -1025,7 +1025,7 @@ class StartTest {
         repeat(2) { round ->
             ActivityScenario.launch(MainActivity::class.java).use {
                 compose.onNodeWithText("Filme & Serien").performClick()
-                val apps = compose.onNodeWithText("App am Fernseher öffnen"); apps.assertIsDisplayed()
+                compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen")); val apps = compose.onNodeWithText("App am Fernseher öffnen"); apps.assertIsDisplayed()
                 if (round == 0) { compose.onNodeWithText("Mit MyAnimeList verbinden").assertDoesNotExist(); compose.onNodeWithText("Disney+").assertDoesNotExist(); apps.performClick() }
                 compose.onNodeWithText("Disney+").assertExists()
                 // MyAnimeList steht unter allen anderen.

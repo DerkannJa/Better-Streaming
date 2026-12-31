@@ -60,9 +60,9 @@ data class ResumeUi(val items: Map<Service, List<Resume>> = emptyMap(), val link
 class ResumeList(
     private val app: Context,
     private val crunchy: () -> CrunchyHistory = { CrunchyPage.read(app, emptySet(), CrunchyPage.LATEST) },
-    private val netflix: () -> NetflixHistory = { NetflixPage.read(app) },
     /** Bekommt den Netflix-Verlauf, um fertige Filme als gesehen zu merken. */
     private val watched: (JSONArray) -> Unit = {},
+    private val netflix: () -> NetflixHistory = { NetflixPage.read(app) },
 ) {
     private val prefs = app.getSharedPreferences("resume", Context.MODE_PRIVATE)
     private val account = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
