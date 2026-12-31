@@ -125,7 +125,7 @@ private fun KeyDialog(lists: FilmLists, onClose: (Boolean) -> Unit) {
         title = { Text("Claude-Schlüssel") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Eine Liste mit 100 Filmen kostet etwa 5 Cent von deinem API-Guthaben. Der Schlüssel bleibt auf diesem Handy und geht nur an Anthropic.")
+                Text("Eine Liste mit 100 Filmen kostet weniger als einen Cent von deinem API-Guthaben (Claude Haiku 5.5). Der Schlüssel bleibt auf diesem Handy und geht nur an Anthropic.")
                 OutlinedTextField(key, { key = it.trim() }, label = { Text("Schlüssel, beginnt mit sk-ant") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), isError = problem != null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 TextButton({ runCatching { browser.openUri("https://platform.claude.com/settings/keys") } }, contentPadding = PaddingValues(0.dp)) { Text("Schlüssel im Browser erstellen") }

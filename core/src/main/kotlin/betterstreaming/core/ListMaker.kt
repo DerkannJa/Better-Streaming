@@ -116,7 +116,7 @@ class Claude(private val endpoint: String = "https://api.anthropic.com") {
     }
 
     private companion object {
-        const val MODEL = "claude-sonnet-5-6"
+        const val MODEL = "claude-haiku-5-5"
         const val MOST = 250
         const val RULES = "Du stellst Film- und Serienlisten zusammen. Der Nutzer nennt einen Wunsch, du antwortest mit der fertigen Liste. " +
             "Nur Titel, die es wirklich gibt und die schon erschienen sind. title: Originaltitel, bei nicht lateinischer Schrift der internationale englische Titel. german: deutscher Verleihtitel, sonst derselbe Titel. year: Erscheinungsjahr des Originals. series: true bei Serien. " +
