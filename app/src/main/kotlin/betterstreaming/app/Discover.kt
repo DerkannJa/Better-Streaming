@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -65,7 +66,10 @@ internal fun Shelf(key: String, label: String, titles: List<Title>?, onPick: (Ti
 
 @Composable
 private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = Column(modifier.clickable(role = Role.Button) { onPick(title) }) {
-    AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3))
+    Box {
+        AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3))
+        if (isSeen(title)) SeenBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+    }
     Text(title.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
 }
 
@@ -80,12 +84,13 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
     var three by remember(mood, length) { mutableStateOf(emptyList<Title>()) }
     var status by remember(mood, length) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val seen = seenStore()
     fun pick() {
         scope.launch {
             var pool = rest.orEmpty()
             if (pool.size < 3) {
                 status = "Sucht"
-                pool = try { withContext(Dispatchers.IO) { find(mood, length) }.shuffled() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                pool = try { withContext(Dispatchers.IO) { find(mood, length) }.shuffled().filter { seen?.has(it) != true } } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     status = "Gerade nicht erreichbar"
                     return@launch
                 }
@@ -109,10 +114,11 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onImdb: (String) -> Unit, onOpen: (Service, String) -> Unit, onClose: () -> Unit) {
+internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onImdb: (String) -> Unit, onOpen: (Service, String) -> Unit, lists: FilmLists? = null, onClose: () -> Unit) {
     Sheet(onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             TitleRow(title, remembered, false, onRemember, onTrailer = onTrailer, onImdb = onImdb, onOpen = onOpen)
+            lists?.let { ListChoice(it, title) }
             if (title.details.text.isNotEmpty()) Text(title.details.text, style = MaterialTheme.typography.bodyMedium)
         }
     }

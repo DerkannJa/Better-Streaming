@@ -30,10 +30,12 @@ class StreamingApp : Application() {
     lateinit var remote: TvRemote
         private set
     val watchlist by lazy { Watchlist(this) }
+    val seen by lazy { Seen(this) }
+    val lists by lazy { FilmLists(this) }
     val webCast by lazy { WebCast(this, remote) }
     val anime by lazy { AnimeList(this) }
     val crunchy by lazy { CrunchySync(this, anime) }
-    val resume by lazy { ResumeList(this) }
+    val resume by lazy { ResumeList(this, watched = seen::fromNetflix) }
     val series by lazy { CrunchySeries(this) }
     val fire by lazy { FireWatch(this, remote) }
     val ads by lazy { AdBlock(this) }

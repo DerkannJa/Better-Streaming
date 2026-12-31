@@ -49,7 +49,7 @@ class TitlesMemory {
 
 /** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
 @Composable
-fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, series: CrunchySeries? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
+fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, series: CrunchySeries? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, lists: FilmLists? = null, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
@@ -98,8 +98,10 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         if (series != null && urls.isNotEmpty()) { delay(800); withContext(Dispatchers.IO) { series.prepare(urls) } }
     }
     details?.let { title ->
-        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, onImdb, { s, u -> start(s, u); details = null }) { details = null }
+        TitleSheet(title, remembered.any { it.title.id == title.id }, { watchlist.toggle(title) }, { details = null; onTrailer(it) }, onImdb, { s, u -> start(s, u); details = null }, lists) { details = null }
     }
+    val filmLists = lists?.ui?.collectAsStateWithLifecycle()?.value
+    if (lists != null && filmLists?.shown != null) return FilmListPage(lists, filmLists, modifier, { start(it.first, it.second) }, castButton) { details = it }
     LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
         // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
         item("suche") {
@@ -122,6 +124,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                 }
             }
         }
+        if (text.isBlank() && lists != null) item("listen") { FilmListSection(lists) }
         if (text.isBlank()) item("neu") { Shelf("neu", "Neu bei deinen Diensten", fresh) { details = it } }
         if (text.isBlank()) item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", popular) { details = it } }
         if (text.isBlank()) item("apps") {
@@ -155,6 +158,7 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
                 Facts(title, onImdb)
                 if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
             }
+            SeenButton(title)
             IconToggleButton(remembered, { onRemember() }) {
                 Icon(
                     if (remembered) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,

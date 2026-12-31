@@ -102,6 +102,39 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         return all.filter { (it.details.rating ?: 0.0) >= 6.5 }.ifEmpty { all }
     }
 
+    /** Bestenliste nach IMDb-Wert über alle Anbieter. Viele Stimmen zuerst, sonst stünden Geheimtipps mit zwölf Fans oben. */
+    fun best(wish: Ranking): List<Title> {
+        var all = emptyList<Title>()
+        for (votes in listOf(100_000, 25_000, 5_000, 1_000)) {
+            val filter = JSONObject().put("objectTypes", JSONArray(listOf(if (wish.series) "SHOW" else "MOVIE"))).put("imdbVotes", JSONObject().put("min", votes)).put("imdbScore", JSONObject().put("min", 6))
+            wish.genre?.let { filter.put("genres", JSONArray(listOf(it))) }
+            wish.country?.let { filter.put("productionCountries", JSONArray(listOf(it))) }
+            if (wish.from != null) filter.put("releaseYear", JSONObject().put("min", wish.from).put("max", wish.to))
+            all = parse(ask(BEST, JSONObject().put("n", wish.count).put("f", filter)))
+            if (all.size >= wish.count) break
+        }
+        return all
+    }
+
+    /** Ordnet genannte Titel dem Katalog zu, viele je Anfrage. Was nicht sicher passt, fehlt. */
+    internal fun identify(wanted: List<Wanted>): Map<Wanted, String> {
+        val found = mutableMapOf<Wanted, String>()
+        for (name in listOf(Wanted::name, Wanted::german)) wanted.distinct().filter { it !in found && name(it).isNotBlank() }.chunked(20).forEach { part ->
+            val heads = part.indices.joinToString(",") { "\$s$it:String!" }
+            val fields = part.indices.joinToString(" ") { "t$it:popularTitles(country:DE,first:8,filter:{searchQuery:\$s$it}){edges{node{id objectType content(country:DE,language:\"de\"){title originalTitle originalReleaseYear}}}}" }
+            val data = JSONObject(ask("query($heads){$fields}", JSONObject(part.indices.associate { "s$it" to name(part[it]) }))).optJSONObject("data") ?: throw LoungeException("Suche liefert keine lesbare Antwort")
+            part.forEachIndexed { i, one ->
+                val edges = data.optJSONObject("t$i")?.optJSONArray("edges") ?: JSONArray()
+                val hits = (0 until edges.length()).map { edges.getJSONObject(it).getJSONObject("node") }.mapNotNull { node ->
+                    val c = node.optJSONObject("content") ?: return@mapNotNull null
+                    Hit(node.getString("id"), listOf(c.optString("title"), if (c.isNull("originalTitle")) "" else c.optString("originalTitle")).filter { it.isNotBlank() }, c.optInt("originalReleaseYear"), node.optString("objectType") == "SHOW")
+                }
+                pick(one, hits)?.let { found[one] = it }
+            }
+        }
+        return found
+    }
+
     private fun own() = JSONObject().put("packages", JSONArray(OWN)).put("monetizationTypes", JSONArray(INCLUDED))
 
     private fun ask(query: String, variables: JSONObject): String {
@@ -214,6 +247,7 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         const val LOOKUP = "query(\$ids:[ID!]!){nodes(ids:\$ids){...F ... on Show{seasons(sortDirection:DESC,limit:2){episodes(sortDirection:DESC,limit:30){" +
             "content(country:DE,language:\"de\"){seasonNumber episodeNumber} offers(country:DE,platform:WEB){monetizationType package{technicalName}}}}}}}$FIELDS"
         const val POPULAR = "query(\$n:Int!,\$f:TitleFilter){popularTitles(country:DE,first:\$n,filter:\$f){edges{node{...F}}}}$FIELDS"
+        const val BEST = "query(\$n:Int!,\$f:TitleFilter){popularTitles(country:DE,first:\$n,sortBy:IMDB_SCORE,filter:\$f){edges{node{...F}}}}$FIELDS"
         const val FRESH = "query(\$f:TitleFilter){newTitles(country:DE,first:40,filter:\$f,priceDrops:false){edges{node{... on Movie{...F} ... on Season{show{...F}}}}}}$FIELDS"
     }
 }

@@ -745,6 +745,27 @@ class StartTest {
         link.close()
     }
 
+    @Test fun `Filmliste speichern, abhaken und nach Neustart wiederfinden`() {
+        fun film(id: String, name: String, vararg offers: Pair<betterstreaming.core.Service, String>) = betterstreaming.core.Title(id, name, 2000, false, null, mapOf(*offers))
+        val one = film("1", "Alpha"); val two = film("2", "Beta", betterstreaming.core.Service.NETFLIX to "https://www.netflix.com/title/777")
+        val lists = FilmLists(app, lookup = { emptyList() }); val seen = (app as StreamingApp).seen
+        lists.open(FilmList("x", "Fantasy", listOf(one, two), listOf("Gamma")))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { val ui by lists.ui.collectAsStateWithLifecycle(); if (ui.shown != null) FilmListPage(lists, ui, androidx.compose.ui.Modifier.fillMaxSize(), {}, {}) {} else FilmListSection(lists) } } }
+            compose.onNodeWithText("0 von 2 gesehen").assertExists(); compose.onNodeWithText("Speichern").performClick()
+            compose.onNodeWithContentDescription("Alpha als gesehen abhaken").performClick(); compose.onNodeWithText("1 von 2 gesehen").assertExists()
+            // Netflix meldet Beta als fertig; eine Serienfolge und ein angefangener Film zählen nicht.
+            seen.fromNetflix(org.json.JSONArray("""[{"id":"777","at":7000,"of":7200},{"id":"778","series":"9","at":0,"of":7200},{"id":"779","at":600,"of":7200}]"""))
+            compose.onNodeWithText("2 von 2 gesehen").assertExists(); assertEquals(setOf("777"), seen.ui.value.netflix)
+            compose.onNodeWithText("Noch nicht gesehen").performClick(); compose.onNodeWithText("Alles gesehen").assertExists()
+            seen.toggle(two); compose.onNodeWithText("Beta").assertExists()
+            compose.onNodeWithContentDescription("Zurück").performClick(); compose.onNodeWithText("Meine Filmlisten (1)").assertExists()
+        }
+        assertEquals(listOf("Alpha", "Beta"), FilmLists(app).ui.value.saved.single().titles.map { it.name })
+        assertTrue(Seen(app).has(one)); assertFalse(Seen(app).has(two))
+        lists.delete("x"); assertTrue(FilmLists(app).ui.value.saved.isEmpty())
+    }
+
     @Test fun `Nach dem Wischen kommt genau das gezeigte Video`() {
         fun video(url: String) = betterstreaming.core.WebVideo(url, "https://x.com/i/status/1", "X")
         val finds = Finds { emptyList() }

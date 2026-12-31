@@ -61,6 +61,8 @@ class ResumeList(
     private val app: Context,
     private val crunchy: () -> CrunchyHistory = { CrunchyPage.read(app, emptySet(), CrunchyPage.LATEST) },
     private val netflix: () -> NetflixHistory = { NetflixPage.read(app) },
+    /** Bekommt den Netflix-Verlauf, um fertige Filme als gesehen zu merken. */
+    private val watched: (JSONArray) -> Unit = {},
 ) {
     private val prefs = app.getSharedPreferences("resume", Context.MODE_PRIVATE)
     private val account = app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE)
@@ -107,6 +109,7 @@ class ResumeList(
 
     private fun keep(service: Service, data: JSONObject) {
         prefs.edit().putString(service.name, data.toString()).apply()
+        if (service == Service.NETFLIX) data.optJSONArray("rows")?.let(watched)
         live.update { it.copy(items = it.items + (service to parse(service, data)), signIn = it.signIn - service, problem = it.problem - service) }
     }
 

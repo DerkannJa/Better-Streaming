@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="utf-8"?>
-<full-backup-content><include domain="sharedpref" path="merkliste.xml" /></full-backup-content>
+<full-backup-content><include domain="sharedpref" path="merkliste.xml" /><include domain="sharedpref" path="gesehen.xml" /><include domain="sharedpref" path="filmlisten.xml" /></full-backup-content>

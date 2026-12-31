@@ -370,6 +370,47 @@ class CoreTest {
         assertNull(TvApps({}) { error("nichts davon darf in die Shell") }.youTubeFast("a';reboot'"))
     }
 
+    @Test fun `Bestenlisten gehen ohne Schluessel, Unbekanntes nie geraten`() {
+        assertEquals(Ranking(100), Ranking.parse("top 100 filme die man gesehen haben muss"))
+        assertEquals(Ranking(50, genre = "fnt"), Ranking.parse("die besten Fantasy Filme ever"))
+        assertEquals(Ranking(50, genre = "hrr", from = 1980, to = 1989), Ranking.parse("Die besten Horrorfilme der 80er"))
+        assertEquals(Ranking(20, genre = "scf", from = 2000, to = 2009), Ranking.parse("Top20 Sci-Fi-Filme der 2000er"))
+        assertEquals(Ranking(50, series = true, genre = "ani", country = "JP"), Ranking.parse("beste Anime Serien"))
+        for (hard in listOf("alle Marvel Filme in einer Reihenfolge", "beste deutsche Filme", "Horror Komödien", "die besten Filme mit Tom Hanks", "Filme", "")) assertNull(Ranking.parse(hard), hard)
+    }
+
+    @Test fun `Genannte Titel finden den richtigen Film`() {
+        val hits = listOf(Hit("alt", listOf("Mit Schirm, Charme und Melone", "The Avengers"), 1998, false), Hit("neu", listOf("Marvel's The Avengers", "The Avengers"), 2012, false), Hit("serie", listOf("The Avengers"), 2012, true))
+        assertEquals("neu", pick(Wanted("The Avengers", "Marvel’s The Avengers", 2012, false), hits))
+        assertEquals("alt", pick(Wanted("The Avengers", "", 1998, false), hits)); assertEquals("serie", pick(Wanted("The Avengers", "", 2012, true), hits))
+        assertNull(pick(Wanted("The Avengers", "", 1975, false), hits)); assertNull(pick(Wanted("Erfundener Film", "", 2012, false), hits))
+    }
+
+    @Test fun `Claude bekommt den Wunsch und jeder Titel wird im Katalog geprueft`() {
+        var asked = JSONObject(); var stop = "end_turn"; var code = 200
+        fun node(id: String, name: String) = """{"id":"$id","objectType":"MOVIE","content":{"title":"$name","originalTitle":"$name","originalReleaseYear":2008},"offers":[]}"""
+        val server = web { x ->
+            val body = x.requestBody.reader().readText()
+            val answer = if (x.requestURI.path == "/v1/messages") {
+                assertEquals("geheim", x.requestHeaders.getFirst("x-api-key")); asked = JSONObject(body)
+                val list = JSONObject().put("name", "Marvel").put("titles", JSONArray("""[{"title":"Hulk","german":"Hulk","year":2008,"series":false},{"title":"Erfunden","german":"Erfunden","year":2008,"series":false},{"title":"Iron Man","german":"Iron Man","year":2008,"series":false}]"""))
+                if (code == 200) JSONObject().put("stop_reason", stop).put("content", JSONArray().put(JSONObject().put("type", "text").put("text", list.toString()))).toString() else """{"error":{"message":"Your credit balance is too low"}}"""
+            } else if ("ids" in JSONObject(body).getJSONObject("variables").keySet()) """{"data":{"nodes":[${node("b", "Iron Man")},${node("a", "Hulk")}]}}"""
+            else JSONObject(body).getJSONObject("variables").let { v -> v.keySet().joinToString(",", """{"data":{""", "}}") { k -> "\"t${k.drop(1)}\":{\"edges\":[" + (when (v.getString(k)) { "Hulk" -> "a"; "Iron Man" -> "b"; else -> null }?.let { """{"node":${node(it, v.getString(k))}}""" } ?: "") + "]}" } }
+            answer.toByteArray().let { x.sendResponseHeaders(if (x.requestURI.path == "/v1/messages") code else 200, it.size.toLong()); x.responseBody.use { o -> o.write(it) } }
+        }
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val maker = ListMaker(TitleSearch("$url/graphql"), Claude(url))
+            val made = maker.make("alle Marvel Filme", "geheim")
+            assertEquals(listOf("Hulk", "Iron Man"), made.titles.map { it.name }); assertEquals(listOf("Erfunden"), made.missing)
+            assertEquals("alle Marvel Filme", asked.getJSONArray("messages").getJSONObject(0).getString("content")); assertEquals("json_schema", asked.getJSONObject("output_config").getJSONObject("format").getString("type"))
+            stop = "max_tokens"; assertFailsWith<LoungeException> { maker.make("alle Marvel Filme", "geheim") }
+            stop = "end_turn"; code = 400; assertTrue("Guthaben" in assertFailsWith<LoungeException> { maker.make("alle Marvel Filme", "geheim") }.message!!)
+            assertFailsWith<NeedsKeyException> { maker.make("alle Marvel Filme", null) }
+        } finally { server.stop(0) }
+    }
+
     @Test fun `YouTube nimmt den naechsten Weg und nennt sonst den Grund`() {
         val late = Stick("com.amazon.firetv.youtube") { "monkey" in it }
         assertEquals(TvApps.YouTube.OPENED, late.tv.youTube("dQw4w9WgXcQ")); assertTrue(late.sent.last().startsWith("monkey"))

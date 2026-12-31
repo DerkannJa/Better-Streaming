@@ -253,7 +253,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
                 if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }, ::back) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, app.resume, app.series, { onVisit(SharedPage(HOME + "results?search_query=" + Uri.encode("${it.name} ${it.year ?: ""} Trailer deutsch"), System.nanoTime())); onPage(Page.YOUTUBE) }, titles, onRead) {
+                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, app.resume, app.series, { onVisit(SharedPage(HOME + "results?search_query=" + Uri.encode("${it.name} ${it.year ?: ""} Trailer deutsch"), System.nanoTime())); onPage(Page.YOUTUBE) }, titles, app.lists, onRead) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }
