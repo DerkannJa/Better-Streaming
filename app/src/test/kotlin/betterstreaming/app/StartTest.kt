@@ -769,6 +769,14 @@ class StartTest {
         lists.delete("x"); assertTrue(FilmLists(app).ui.value.saved.isEmpty())
     }
 
+    @Test fun `Kachel richtet sich nach dem Stand am Fernseher`() {
+        val sent = mutableListOf<Boolean>()
+        // Läuft gerade: „weiter“ ist schon so, also anhalten.
+        assertEquals(false, flip { sent += it; it }); assertEquals(listOf(true, false), sent); sent.clear()
+        assertEquals(true, flip { sent += it; false }); assertEquals(listOf(true), sent)
+        assertNull(flip { null })
+    }
+
     @Test fun `Nach dem Wischen kommt genau das gezeigte Video`() {
         fun video(url: String) = betterstreaming.core.WebVideo(url, "https://x.com/i/status/1", "X")
         val finds = Finds { emptyList() }

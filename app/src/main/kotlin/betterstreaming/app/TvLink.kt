@@ -52,6 +52,9 @@ class TvLink(
 
     private fun wanted(play: Boolean) = if (play) PlayerState.Status.PLAYING else PlayerState.Status.PAUSED
 
+    /** Zeigt schon, was gerade auf anderem Weg geschickt wurde. */
+    fun expect(play: Boolean) = change { if (it.player.videoId == null) it else it.copy(player = it.player.copy(status = wanted(play), position = it.positionNow()), positionAt = SystemClock.elapsedRealtime()) }
+
     /**
      * Weiter oder Pause. Die Anzeige wechselt sofort. Geschickt wird am Fire TV direkt, sonst und falls das hängt über YouTube,
      * und noch einmal, bis es stimmt: Nach längerer Pause muss die TV-App erst aufwachen und überhört den ersten Befehl.

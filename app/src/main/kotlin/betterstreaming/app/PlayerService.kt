@@ -48,6 +48,8 @@ class PlayerService : Service() {
             isActive = true
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_LOW))
+        // Sonst müsste der erste Tipp auf dem Sperrbildschirm die Leitung zum Fire TV erst aufbauen.
+        scope.launch { while (true) { remote.keepReady(); delay(25.seconds) } }
         scope.launch {
             remote.ui.map { Triple(it.shown.copy(busy = false), it.names, it.title) }.distinctUntilChanged().collectLatest {
                 val ui = remote.ui.value

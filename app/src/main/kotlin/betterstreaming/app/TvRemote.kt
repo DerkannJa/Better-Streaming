@@ -410,7 +410,17 @@ class TvRemote(private val app: Context) {
     fun toggleFromOutside(orLast: Boolean, done: (String?) -> Unit) {
         // Hat sich beim Öffnen nichts von selbst ergeben, gilt hier das zuletzt gewählte Gerät.
         if (state.value.selected.isEmpty()) choose(remembered(state.value.tvs))
-        resumeQuietly { toggleNow(orLast, done) }
+        val tv = state.value.fireTvs.singleOrNull()?.takeIf { state.value.selected.size == 1 && trusts(it) }
+        if (tv == null) return resumeQuietly { toggleNow(orLast, done) }
+        // Am Fire TV sofort, ohne vorher über das Internet zu verbinden.
+        thread(isDaemon = true, name = "tv-kachel") {
+            val play = runCatching { onLine(tv) { flip(TvApps.YOUTUBE) } }.onFailure { Log.i("BetterStreaming", "Kachel: $it") }.getOrNull()
+            if (play == null) return@thread resumeQuietly { toggleNow(orLast, done) }
+            active().singleOrNull()?.expect(play)
+            // Aus dem Bildschirmschoner überhört die TV-App den ersten Befehl manchmal.
+            for (round in 0 until 4) { Thread.sleep(700); if (runCatching { onLine(tv) { setPlaying(TvApps.YOUTUBE, play) } }.getOrNull() != false) break }
+            resumeQuietly { done(null) }
+        }
     }
 
     private fun toggleNow(orLast: Boolean, done: (String?) -> Unit) {
@@ -464,6 +474,11 @@ class TvRemote(private val app: Context) {
 
     /** Baut die Leitung schon auf, bevor die erste Taste kommt. */
     fun fireReady(tv: Tv) { if (trusts(tv)) keys.execute { runCatching { line(tv).prepare() }.onFailure { closeLine() } } }
+    /** Hält die Leitung offen, solange am Fire TV etwas läuft; ist sie tot, entsteht gleich eine neue und nicht erst beim nächsten Tipp. */
+    internal fun keepReady() {
+        val tv = state.value.fireTvs.firstOrNull()?.takeIf(::trusts) ?: return
+        keys.execute { runCatching { line(tv).run { prepare(); shell("true") } }.onFailure { closeLine(); runCatching { line(tv).prepare() }.onFailure { closeLine() } } }
+    }
     /** Läuft am Fire TV noch etwas, bleibt die Leitung für die Leiste offen. */
     fun fireDone() { if ((app.applicationContext as? StreamingApp)?.fire?.ui?.value == null) keys.execute(::closeLine) }
     internal fun trusts(tv: Tv) = prefs.getBoolean("adb:${tv.key}", false)
