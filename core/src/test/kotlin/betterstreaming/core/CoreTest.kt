@@ -388,16 +388,22 @@ class CoreTest {
         assertEquals("neu", pick(Wanted("The Avengers", "Marvel’s The Avengers", 2012, false), hits))
         assertEquals("alt", pick(Wanted("The Avengers", "", 1998, false), hits)); assertEquals("serie", pick(Wanted("The Avengers", "", 2012, true), hits))
         assertNull(pick(Wanted("The Avengers", "", 1975, false), hits)); assertNull(pick(Wanted("Erfundener Film", "", 2012, false), hits))
+        // Umschrift statt Originalschrift, ungenauer deutscher Titel, abweichendes Jahr.
+        val chihiro = Hit("c", listOf("Chihiros Reise ins Zauberland", "千と千尋の神隠し", "Spirited Away"), 2001, false); val other = Hit("x", listOf("Labyrinth"), 1986, false)
+        for (w in listOf(Wanted("Sen to Chihiro no Kamikakushi", "Chihiro – Die Reise ins Zauberland", 2001, false), Wanted("Spirited Away", "", 2001, false))) assertEquals("c", pick(w, listOf(chihiro, other)))
+        assertNull(pick(Wanted("Patlabor: The Movie", "Patlabor", 1989, false), listOf(Hit("p", listOf("The Next Generation: Patlabor - Tokyo War", "首都決戦"), 2015, false))))
+        assertNull(pick(Wanted("Tokyo Moon Garden", "Mondgarten von Tokio", 2009, false), listOf(Hit("t", listOf("Tokio!", "Tokyo!"), 2008, false))))
+        assertEquals("r", pick(Wanted("Robot Carnival", "", 1987, false), listOf(Hit("r", listOf("Robot Carnival"), 1991, false))))
     }
 
     @Test fun `Claude bekommt den Wunsch und jeder Titel wird im Katalog geprueft`() {
-        var asked = JSONObject(); var stop = "end_turn"; var code = 200
+        var asked = JSONObject(); var stop = "end_turn"; var code = 200; var count = 0; var calls = 0
         fun node(id: String, name: String) = """{"id":"$id","objectType":"MOVIE","content":{"title":"$name","originalTitle":"$name","originalReleaseYear":2008},"offers":[]}"""
         val server = web { x ->
             val body = x.requestBody.reader().readText()
             val answer = if (x.requestURI.path == "/v1/messages") {
-                assertEquals("geheim", x.requestHeaders.getFirst("x-api-key")); asked = JSONObject(body)
-                val list = JSONObject().put("name", "Marvel").put("titles", JSONArray("""[{"title":"Hulk","german":"Hulk","year":2008,"series":false},{"title":"Erfunden","german":"Erfunden","year":2008,"series":false},{"title":"Iron Man","german":"Iron Man","year":2008,"series":false}]"""))
+                assertEquals("geheim", x.requestHeaders.getFirst("x-api-key")); asked = JSONObject(body); calls++
+                val list = JSONObject().put("name", "Marvel").put("count", count).put("titles", JSONArray("""[{"title":"Hulk","german":"Hulk","year":2008,"series":false},{"title":"Erfunden","german":"Erfunden","year":2008,"series":false},{"title":"Iron Man","german":"Iron Man","year":2008,"series":false}]"""))
                 if (code == 200) JSONObject().put("stop_reason", stop).put("content", JSONArray().put(JSONObject().put("type", "text").put("text", list.toString()))).toString() else """{"error":{"message":"Your credit balance is too low"}}"""
             } else if ("ids" in JSONObject(body).getJSONObject("variables").keySet()) """{"data":{"nodes":[${node("b", "Iron Man")},${node("a", "Hulk")}]}}"""
             else JSONObject(body).getJSONObject("variables").let { v -> v.keySet().joinToString(",", """{"data":{""", "}}") { k -> "\"t${k.drop(1)}\":{\"edges\":[" + (when (v.getString(k)) { "Hulk" -> "a"; "Iron Man" -> "b"; else -> null }?.let { """{"node":${node(it, v.getString(k))}}""" } ?: "") + "]}" } }
@@ -409,6 +415,9 @@ class CoreTest {
             val made = maker.make("alle Marvel Filme", "geheim")
             assertEquals(listOf("Hulk", "Iron Man"), made.titles.map { it.name }); assertEquals(listOf("Erfunden"), made.missing)
             assertEquals("alle Marvel Filme", asked.getJSONArray("messages").getJSONObject(0).getString("content")); assertEquals("json_schema", asked.getJSONObject("output_config").getJSONObject("format").getString("type"))
+            // Zu wenige gefunden: einmal nachfragen, dann auf die gewünschte Zahl kürzen.
+            count = 1; assertEquals(listOf("Hulk"), maker.make("Top 1", "geheim").titles.map { it.name }); calls = 0
+            count = 5; val short = maker.make("Top 5", "geheim"); assertEquals(2, calls); assertEquals(2, short.titles.size); assertTrue("Schon in der Liste: Hulk (2008)" in asked.getJSONArray("messages").getJSONObject(0).getString("content")); count = 0
             stop = "max_tokens"; assertFailsWith<LoungeException> { maker.make("alle Marvel Filme", "geheim") }
             stop = "end_turn"; code = 400; assertTrue("Guthaben" in assertFailsWith<LoungeException> { maker.make("alle Marvel Filme", "geheim") }.message!!)
             assertFailsWith<NeedsKeyException> { maker.make("alle Marvel Filme", null) }

@@ -9,7 +9,10 @@ import org.json.JSONObject
 /** Eine Filmliste nach freiem Wunsch. [missing]: Titel, die der Katalog nicht kennt. */
 data class MadeList(val name: String, val titles: List<Title>, val missing: List<String> = emptyList())
 
-/** Was Claude nennt, noch ohne Zuordnung im Katalog. [name]: Originaltitel. */
+/** [count]: gewünschte Anzahl, 0 bei vollständigen Reihen. */
+data class Answer(val name: String, val count: Int, val titles: List<Wanted>)
+
+/** Was Claude nennt, noch ohne Zuordnung im Katalog. [name]: englischer Titel. */
 data class Wanted(val name: String, val german: String, val year: Int, val series: Boolean)
 
 /** Wunsch, der sich ohne Claude erfüllen lässt: Bestenliste nach Genre und Jahren. Länder gehören nicht dazu: Im Katalog zählt auch „Fight Club“ als deutsch. */
@@ -53,15 +56,22 @@ class ListMaker(private val search: TitleSearch = TitleSearch(), private val cla
     fun make(wish: String, key: String?): MadeList {
         val ranking = Ranking.parse(wish)
         if (key == null) return ranking?.let { rank(wish, it) } ?: throw NeedsKeyException()
-        val (name, wanted) = try { claude.list(wish, key) } catch (e: Exception) {
+        val first = try { claude.list(wish, key) } catch (e: Exception) {
             // Ist Claude nicht erreichbar oder das Guthaben leer, hilft oft noch die einfache Liste.
             return ranking?.let { rank(wish, it) } ?: throw e
         }
+        var (titles, missing) = resolve(first.titles)
+        // Kleine Modelle verzählen sich, und nicht jeder Titel steht im Katalog: einmal nachfragen, damit „Top 50“ auch 50 hat.
+        if (first.count > 0 && titles.isNotEmpty() && titles.size < first.count) runCatching { claude.list(wish, key, first.titles, first.count - titles.size + 8) }.onSuccess { titles = (titles + resolve(it.titles).first).distinctBy { t -> t.id } }
+        if (titles.isEmpty()) throw LoungeException("Dazu ließ sich kein Titel finden")
+        if (first.count > 0 && titles.size >= first.count) { titles = titles.take(first.count); missing = emptyList() }
+        return MadeList(first.name.ifBlank { wish }, titles, missing)
+    }
+
+    private fun resolve(wanted: List<Wanted>): Pair<List<Title>, List<String>> {
         val found = search.identify(wanted)
         val full = search.lookup(found.values.toList().distinct()).associateBy { it.id }
-        val titles = wanted.mapNotNull { full[found[it]] }.distinctBy { it.id }
-        if (titles.isEmpty()) throw LoungeException("Dazu ließ sich kein Titel finden")
-        return MadeList(name.ifBlank { wish }, titles, wanted.filter { full[found[it]] == null }.map { it.german.ifBlank { it.name } })
+        return wanted.mapNotNull { full[found[it]] }.distinctBy { it.id } to wanted.filter { full[found[it]] == null }.map { it.german.ifBlank { it.name } }
     }
 
     private fun rank(wish: String, ranking: Ranking) = MadeList(wish.trim().replaceFirstChar(Char::uppercase), search.best(ranking).ifEmpty { throw LoungeException("Dazu ließ sich kein Titel finden") })
@@ -74,8 +84,10 @@ class Claude(private val endpoint: String = "https://api.anthropic.com") {
     /** Kostenlose Prüfung, ob der Schlüssel gilt. */
     fun check(key: String) { call("/v1/models?limit=1", key, null) }
 
-    fun list(wish: String, key: String): Pair<String, List<Wanted>> {
-        val answer = JSONObject(call("/v1/messages", key, request(wish)))
+    /** [known]: schon genannte Titel, zu denen noch [more] weitere fehlen. */
+    fun list(wish: String, key: String, known: List<Wanted> = emptyList(), more: Int = 0): Answer {
+        val text0 = wish.take(500) + if (known.isEmpty()) "" else "\n\nSchon in der Liste: ${known.joinToString("; ") { "${it.name} (${it.year})" }}\nNenne nur $more weitere, die noch nicht dabei sind."
+        val answer = JSONObject(call("/v1/messages", key, request(text0)))
         when (answer.optString("stop_reason")) {
             "max_tokens" -> throw LoungeException("Die Liste ist zu lang geworden. Bitte enger fassen, etwa „Top 100“.")
             "refusal" -> throw LoungeException("Dazu macht Claude keine Liste")
@@ -84,16 +96,16 @@ class Claude(private val endpoint: String = "https://api.anthropic.com") {
         val text = (0 until blocks.length()).map { blocks.getJSONObject(it) }.lastOrNull { it.optString("type") == "text" }?.optString("text")
         val made = runCatching { JSONObject(text!!) }.getOrElse { throw LoungeException("Claude liefert keine lesbare Liste") }
         val rows = made.optJSONArray("titles") ?: JSONArray()
-        return made.optString("name").take(60) to (0 until rows.length()).map { rows.getJSONObject(it) }.map { Wanted(it.optString("title"), it.optString("german"), it.optInt("year"), it.optBoolean("series")) }.filter { it.name.isNotBlank() }.take(MOST)
+        return Answer(made.optString("name").take(60), made.optInt("count").coerceIn(0, MOST), (0 until rows.length()).map { rows.getJSONObject(it) }.map { Wanted(it.optString("title"), it.optString("german"), it.optInt("year"), it.optBoolean("series")) }.filter { it.name.isNotBlank() }.take(MOST))
     }
 
     private fun request(wish: String): String {
         fun type(name: String) = JSONObject().put("type", name)
         fun shape(vararg fields: Pair<String, JSONObject>) = type("object").put("properties", JSONObject(fields.toMap())).put("required", JSONArray(fields.map { it.first })).put("additionalProperties", false)
         val title = shape("title" to type("string"), "german" to type("string"), "year" to type("integer"), "series" to type("boolean"))
-        val schema = shape("name" to type("string"), "titles" to type("array").put("items", title))
+        val schema = shape("name" to type("string"), "count" to type("integer"), "titles" to type("array").put("items", title))
         return JSONObject().put("model", MODEL).put("max_tokens", 16_000).put("system", RULES)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", wish.take(500))))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", wish)))
             .put("output_config", JSONObject().put("format", type("json_schema").put("schema", schema))).toString()
     }
 
@@ -119,8 +131,8 @@ class Claude(private val endpoint: String = "https://api.anthropic.com") {
         const val MODEL = "claude-haiku-5-5"
         const val MOST = 250
         const val RULES = "Du stellst Film- und Serienlisten zusammen. Der Nutzer nennt einen Wunsch, du antwortest mit der fertigen Liste. " +
-            "Nur Titel, die es wirklich gibt und die schon erschienen sind. title: Originaltitel, bei nicht lateinischer Schrift der internationale englische Titel. german: deutscher Verleihtitel, sonst derselbe Titel. year: Erscheinungsjahr des Originals. series: true bei Serien. " +
-            "Nur Filme, wenn der Nutzer nicht ausdrücklich Serien möchte. Nennt er eine Anzahl, dann genau so viele; sonst bei Bestenlisten 50. Bei Reihen und Universen vollständig alle Teile. " +
+            "Nur Titel, die es wirklich gibt und die schon erschienen sind. title: internationaler englischer Titel, nie eine Umschrift aus dem Japanischen, Koreanischen oder Chinesischen (also „Spirited Away“, nicht „Sen to Chihiro no Kamikakushi“). german: genauer deutscher Verleihtitel, sonst derselbe Titel wie title. year: Erscheinungsjahr des Originals. series: true bei Serien. " +
+            "Nur Filme, wenn der Nutzer nicht ausdrücklich Serien möchte. count: die Anzahl, die er nennt; sonst bei Bestenlisten 50; bei Reihen und Universen 0, dann vollständig alle Teile. Ist count größer als 0, nenne am Ende zusätzlich 8 weitere passende Titel als Ersatz. " +
             "Reihenfolge: bei Bestenlisten das Wichtigste zuerst, bei Reihen nach Erscheinen, außer er wünscht eine andere, etwa chronologisch nach Handlung. Keine Dopplungen. " +
             "name: kurzer deutscher Name der Liste, höchstens 50 Zeichen, bei Reihen mit Art der Reihenfolge."
     }
@@ -131,12 +143,17 @@ internal fun plain(text: String) = Normalizer.normalize(text.lowercase().replace
 /** Ein Treffer der Katalogsuche; [names]: deutscher und Originaltitel. */
 internal data class Hit(val id: String, val names: List<String>, val year: Int, val series: Boolean)
 
-/** Sucht den gemeinten Titel. Ein ähnlicher Name mit anderem Jahr zählt nicht: Remakes und Fortsetzungen heißen oft fast gleich. */
+/** Sucht den gemeinten Titel. Ein ähnlicher Name mit anderem Jahr zählt nicht: Remakes und Fortsetzungen heißen oft fast gleich. [hits] stehen in der Reihenfolge der Suche. */
 internal fun pick(wanted: Wanted, hits: List<Hit>): String? {
     val names = setOf(plain(wanted.name), plain(wanted.german)) - ""
     val same = hits.filter { it.series == wanted.series && it.year > 0 }
     fun off(h: Hit) = kotlin.math.abs(h.year - wanted.year)
     fun exact(h: Hit) = h.names.any { plain(it) in names }
-    fun close(h: Hit) = h.names.map(::plain).any { a -> a.length >= 4 && names.any { b -> b.length >= 4 && (a in b || b in a) } }
-    return (same.filter { exact(it) && off(it) <= 1 }.minByOrNull(::off) ?: same.filter { close(it) && off(it) <= 1 }.minByOrNull(::off) ?: same.filter { exact(it) && off(it) <= 3 }.minByOrNull(::off))?.id
+    fun close(h: Hit) = h.names.map(::plain).any { a -> a.length >= 4 && names.any { b -> b.length >= 4 && (a in b || b in a) && minOf(a.length, b.length) * 5 >= maxOf(a.length, b.length) * 2 } }
+    fun words(text: String) = Regex("""\p{L}{5,}""").findAll(text.lowercase()).map { plain(it.value).take(6) }.toSet()
+    val mine = words(wanted.name) + words(wanted.german)
+    // Der oberste Treffer aus genau dem Jahr: Es genügt ein gemeinsames Wort, oder der Originaltitel ist in fremder Schrift und lässt sich gar nicht vergleichen.
+    fun likely(h: Hit) = off(h) == 0 && (h.names.any { n -> words(n).any { it in mine } } || h.names.any { n -> n.any { it.isLetter() && it.code >= 0x370 } })
+    return (same.filter { exact(it) && off(it) <= 1 }.minByOrNull(::off) ?: same.filter { close(it) && off(it) <= 1 }.minByOrNull(::off)
+        ?: hits.firstOrNull()?.takeIf { it in same && likely(it) } ?: same.filter(::exact).let { all -> all.filter { off(it) <= if (all.size == 1) 5 else 3 }.minByOrNull(::off) })?.id
 }

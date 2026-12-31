@@ -123,13 +123,13 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         val found = mutableMapOf<Wanted, String>()
         for (name in listOf(Wanted::name, Wanted::german)) wanted.distinct().filter { it !in found && name(it).isNotBlank() }.chunked(20).forEach { part ->
             val heads = part.indices.joinToString(",") { "\$s$it:String!" }
-            val fields = part.indices.joinToString(" ") { "t$it:popularTitles(country:DE,first:8,filter:{searchQuery:\$s$it}){edges{node{id objectType content(country:DE,language:\"de\"){title originalTitle originalReleaseYear}}}}" }
+            val fields = part.indices.joinToString(" ") { "t$it:popularTitles(country:DE,first:8,filter:{searchQuery:\$s$it}){edges{node{id objectType content(country:DE,language:\"de\"){title originalTitle originalReleaseYear} english:content(country:US,language:\"en\"){title}}}}" }
             val data = JSONObject(ask("query($heads){$fields}", JSONObject(part.indices.associate { "s$it" to name(part[it]) }))).optJSONObject("data") ?: throw LoungeException("Suche liefert keine lesbare Antwort")
             part.forEachIndexed { i, one ->
                 val edges = data.optJSONObject("t$i")?.optJSONArray("edges") ?: JSONArray()
                 val hits = (0 until edges.length()).map { edges.getJSONObject(it).getJSONObject("node") }.mapNotNull { node ->
                     val c = node.optJSONObject("content") ?: return@mapNotNull null
-                    Hit(node.getString("id"), listOf(c.optString("title"), if (c.isNull("originalTitle")) "" else c.optString("originalTitle")).filter { it.isNotBlank() }, c.optInt("originalReleaseYear"), node.optString("objectType") == "SHOW")
+                    Hit(node.getString("id"), listOf(c.optString("title"), if (c.isNull("originalTitle")) "" else c.optString("originalTitle"), node.optJSONObject("english")?.optString("title").orEmpty()).filter { it.isNotBlank() }, c.optInt("originalReleaseYear"), node.optString("objectType") == "SHOW")
                 }
                 pick(one, hits)?.let { found[one] = it }
             }
