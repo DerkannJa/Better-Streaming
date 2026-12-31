@@ -55,6 +55,13 @@ internal class FireLine(private val app: Context, private val adb: Dadb) : AutoC
     fun media() = FireMedia.read(question("?"))
     fun seek(app: String, seconds: Double) = question("=$app:${(seconds * 1000).toLong().coerceAtLeast(0)}") == "1"
 
+    /** Spielt weiter oder hält an, ohne umzuschalten. [apps]: Teile der Paketnamen. True: ist schon so, false: geschickt, null: geht hier nicht. */
+    fun setPlaying(apps: List<String>, play: Boolean): Boolean? {
+        // Nach längerer Pause liegt der Bildschirmschoner darüber; ist der Fire TV wach, passiert dabei nichts.
+        if (play) press("224")
+        return when (question((if (play) ">" else "|") + apps.joinToString(","))) { "2" -> true; "1" -> false; else -> null }
+    }
+
     private fun line(stream: AdbShellStream): String {
         while ('\n' !in rest) when (val p = stream.read()) {
             is AdbShellPacket.StdOut -> rest += String(p.payload)

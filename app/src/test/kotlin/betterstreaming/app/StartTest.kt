@@ -730,6 +730,21 @@ class StartTest {
         try { flags.isSemanticAutofillEnabled = true; assertEquals(emptyList<String>(), domains()) } finally { flags.isSemanticAutofillEnabled = false }
     }
 
+    @Test fun `Weiter wirkt sofort und wird wiederholt bis der Fernseher folgt`() {
+        val asked = java.util.concurrent.CopyOnWriteArrayList<Boolean>(); val ends = java.util.concurrent.CopyOnWriteArrayList<Exception?>()
+        val tv = Tv("Stick", Tv.Kind.DIAL, "http://127.0.0.1:1/YouTube", type = "Fire TV")
+        // Die TV-App überhört den ersten Befehl, beim zweiten ist sie wach.
+        val link = TvLink(tv, "id", { _, _ -> null }, { _, play -> asked += play; asked.size > 1 }, { null }, {}, {})
+        link.setPlaying(true) { ends += it }
+        assertEquals(PlayerState.Status.PLAYING, link.state.player.status)
+        until({ asked.toList() to ends.toList() }) { ends.isNotEmpty() }
+        assertEquals(listOf(true, true), asked.toList()); assertNull(ends.single())
+        // Ein neuer Tipp löst den alten ab.
+        link.setPlaying(false) { ends += it }; assertEquals(PlayerState.Status.PAUSED, link.state.player.status)
+        until({ asked.toList() }) { ends.size == 2 }; assertEquals(false, asked.last())
+        link.close()
+    }
+
     @Test fun `Nach dem Wischen kommt genau das gezeigte Video`() {
         fun video(url: String) = betterstreaming.core.WebVideo(url, "https://x.com/i/status/1", "X")
         val finds = Finds { emptyList() }

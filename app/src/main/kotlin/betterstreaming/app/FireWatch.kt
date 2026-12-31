@@ -91,7 +91,7 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
             if (++missed < 2) return
             null
         }
-        live.value = now?.let { FireUi(tv, it, SystemClock.elapsedRealtime()) }
+        live.value = now?.let { FireUi(tv, wished(it), SystemClock.elapsedRealtime()) }
         if (now != null && now.state != State.IDLE && now.state != State.PAUSED && !FireService.running && Updates.visible)
             runCatching { app.startForegroundService(Intent(app, FireService::class.java)) }.onFailure { Log.i("BetterStreaming", "Sperrbildschirm: $it") }
     }
@@ -113,8 +113,35 @@ class FireWatch(private val app: Context, private val remote: TvRemote, private 
         }
     }
 
+    /** Was zuletzt getippt wurde und bis wann es gegen einen noch alten Stand gilt. */
+    @Volatile private var wish: Pair<Boolean, Long>? = null
+
+    private fun wished(now: FirePlaying): FirePlaying {
+        val (play, until) = wish ?: return now
+        val state = if (play) State.PLAYING else State.PAUSED
+        if (now.state == state || SystemClock.elapsedRealtime() > until || now.state != State.PLAYING && now.state != State.PAUSED) { wish = null; return now }
+        return now.copy(state = state)
+    }
+
     fun toggle() {
-        press(Key.PLAY_PAUSE)
+        val before = live.value ?: return
+        val play = before.now.state == State.PAUSED
+        if (!play && before.now.state != State.PLAYING) press(Key.PLAY_PAUSE)
+        else {
+            val mine = play to SystemClock.elapsedRealtime() + 6_000
+            wish = mine
+            scope.launch {
+                for (round in 0 until 5) {
+                    if (wish !== mine && round > 0) break
+                    val answer = runCatching { remote.onLine(before.tv) { setPlaying(before.now.service.packages, play) } }.getOrNull()
+                    // Diese App lässt sich nur mit der Taste umschalten, und die darf nur einmal kommen.
+                    if (answer == null) { if (round == 0) remote.fireKey(before.tv) { press(Key.PLAY_PAUSE) }; break }
+                    if (answer) break
+                    delay(800)
+                }
+                wakeSoon()
+            }
+        }
         // Sofort zeigen; die nächste Abfrage stellt es richtig.
         live.update { ui ->
             val next = when (ui?.now?.state) { State.PLAYING -> State.PAUSED; State.PAUSED -> State.PLAYING; else -> return@update ui }

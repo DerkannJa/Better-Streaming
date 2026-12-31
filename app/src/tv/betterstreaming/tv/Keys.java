@@ -20,7 +20,8 @@ import java.util.List;
  * Läuft auf dem Fire TV, solange die Verbindung steht, und drückt Tasten ohne Wartezeit. Der Befehl „input“ startet
  * dafür jedes Mal ein eigenes Programm. Je Zeile eine Tastennummer, davor „+“ für gedrückt halten, „*“ für schnell
  * hintereinander tippen und „-“ für loslassen. „?“ nennt je Player App, Zustand, Stelle, Länge (ms) und was er kann,
- * „=App:ms“ springt. Antwort 1 oder 0; Ende der Eingabe beendet es.
+ * „=App:ms“ springt. „>App,App“ spielt weiter und „|App,App“ hält an, Teile des Namens genügen: 2 = war schon so,
+ * 1 = geschickt, 0 = kein passender Player. Sonst Antwort 1 oder 0; Ende der Eingabe beendet es.
  */
 public final class Keys {
     private static final long LONGEST = 40_000; // falls das Loslassen nie ankommt
@@ -41,6 +42,7 @@ public final class Keys {
                 line = line.trim();
                 if (line.equals("?")) { System.out.println(playing()); continue; }
                 if (line.startsWith("=")) { System.out.println(seek(line.substring(1)) ? "1" : "0"); continue; }
+                if (line.startsWith(">") || line.startsWith("|")) { System.out.println(set(line.substring(1).split(","), line.startsWith(">"))); continue; }
                 release();
                 char first = line.isEmpty() ? ' ' : line.charAt(0);
                 boolean plain = Character.isDigit(first);
@@ -90,6 +92,22 @@ public final class Keys {
             return true;
         }
         return false;
+    }
+
+    /** Anders als die Wiedergabetaste schaltet das nicht um: Doppelt geschickt schadet es nicht. */
+    private static int set(String[] apps, boolean play) throws Exception {
+        for (MediaController c : players()) {
+            PlaybackState s = c.getPlaybackState();
+            boolean mine = false;
+            for (String app : apps) mine |= c.getPackageName().contains(app);
+            if (!mine || s == null) continue;
+            int now = s.getState();
+            if (play ? now == PlaybackState.STATE_PLAYING || now == PlaybackState.STATE_BUFFERING : now == PlaybackState.STATE_PAUSED) return 2;
+            if ((s.getActions() & ((play ? PlaybackState.ACTION_PLAY : PlaybackState.ACTION_PAUSE) | PlaybackState.ACTION_PLAY_PAUSE)) == 0) continue;
+            if (play) c.getTransportControls().play(); else c.getTransportControls().pause();
+            return 1;
+        }
+        return 0;
     }
 
     private static void release() throws InterruptedException {

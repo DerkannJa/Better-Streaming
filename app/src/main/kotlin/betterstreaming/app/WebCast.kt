@@ -119,7 +119,7 @@ class WebCast(private val app: Context, private val remote: TvRemote) {
                             check(player == "org.videolan.vlc") { "Dieser Player kann nicht springen" }
                             remote.fireTv(tv) { TvApps(it).video(url, video.type, value) }
                         }
-                        else -> remote.onLine(tv) { keys().press(FireKeys.Key.PLAY_PAUSE) }
+                        else -> remote.onLine(tv) { if (setPlaying(listOf(player), name == "play") == null) keys().press(FireKeys.Key.PLAY_PAUSE) }
                     }
                 })
                 follow(tv, player, mine)

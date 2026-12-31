@@ -7,6 +7,7 @@ import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** [positionAt]: Zeitpunkt, zu dem die Position galt; der Fernseher meldet sie nur bei Änderungen. */
@@ -23,6 +24,8 @@ class TvLink(
     deviceId: String,
     /** Öffnet YouTube dort per ADB, gleich mit dem Video. Null, wenn das Gerät kein Fire TV ist. */
     private val openByAdb: (Tv, String?) -> TvApps.YouTube?,
+    /** Spielt dort per ADB weiter oder hält an. True: ist schon so, false: geschickt, null: geht nicht. Darf blockieren. */
+    private val setByAdb: (Tv, Boolean) -> Boolean?,
     private val account: () -> Account?,
     private val onScreen: (String) -> Unit,
     private val onChange: (LinkState) -> Unit,
@@ -37,11 +40,54 @@ class TvLink(
 
     private var reported = PlayerState()
 
-    private fun show(p: PlayerState) {
+    /** Was zuletzt getippt wurde. Bis der Fernseher folgt, zeigt die App das und nicht seinen alten Stand. */
+    private class Wish(val play: Boolean) { fun met(s: PlayerState.Status) = s == PlayerState.Status.AD || if (play) s == PlayerState.Status.PLAYING || s == PlayerState.Status.BUFFERING else s == PlayerState.Status.PAUSED }
+    @Volatile private var wish: Wish? = null
+
+    private fun wanted(play: Boolean) = if (play) PlayerState.Status.PLAYING else PlayerState.Status.PAUSED
+
+    /**
+     * Weiter oder Pause. Die Anzeige wechselt sofort. Geschickt wird am Fire TV direkt, sonst und falls das hängt über YouTube,
+     * und noch einmal, bis es stimmt: Nach längerer Pause muss die TV-App erst aufwachen und überhört den ersten Befehl.
+     */
+    fun setPlaying(play: Boolean, done: (Exception?) -> Unit) {
+        if (closed) return done(IllegalStateException("${tv.title} ist abgewählt"))
+        val mine = Wish(play)
+        wish = mine
+        change { it.copy(player = it.player.copy(status = wanted(play), position = it.positionNow()), positionAt = SystemClock.elapsedRealtime()) }
+        // Eigener Thread: In der Warteschlange kann noch ein Videostart stehen.
+        thread(isDaemon = true, name = "tv-wiedergabe") {
+            var problem: Exception? = null
+            fun over() = wish !== mine || closed
+            for (round in 0 until 6) {
+                if (over()) return@thread done(null)
+                val direct = FutureTask { if (over()) null else setByAdb(tv, play) }.also { thread(isDaemon = true, block = it::run) }
+                val answer = runCatching { direct.get(700, TimeUnit.MILLISECONDS) }.getOrNull()
+                if (answer == true) {
+                    done(null)
+                    // Was YouTube meldet, kommt später; bis dahin gilt weiter der Tipp.
+                    repeat(60) { if (over()) return@thread; Thread.sleep(100) }
+                    if (wish === mine) wish = null
+                    return@thread
+                }
+                if (answer == null || round > 0) problem = try { if (!client.connected) prepare(); if (over()) return@thread done(null); if (play) client.resume() else client.pause(); null } catch (e: Exception) { Log.w(TAG, "Wiedergabe auf ${tv.title}", e); e }
+                repeat(if (answer == false) 6 else 15) { if (over()) return@thread done(null); Thread.sleep(100) }
+            }
+            if (over()) return@thread done(null)
+            wish = null
+            change { it.copy(player = it.player.copy(status = reported.status), positionAt = SystemClock.elapsedRealtime()) }
+            done(problem ?: IllegalStateException("${tv.title} reagiert nicht"))
+        }
+    }
+
+    private fun show(news: PlayerState) {
+        val asked = wish
+        if (asked != null && asked.met(news.status)) wish = null
         change { old ->
+            val p = if (asked == null || asked.met(news.status) || news.videoId != old.player.videoId) news else news.copy(status = wanted(asked.play))
             // Lautstärke, Tempo und Untertitel kommen ohne neue Stelle; die alte läuft dann weiter.
-            val same = reported.copy(volume = p.volume, speed = p.speed, subtitles = p.subtitles) == p
-            reported = p
+            val same = reported.copy(volume = news.volume, speed = news.speed, subtitles = news.subtitles) == news
+            reported = news
             when {
                 !same -> LinkState(p, SystemClock.elapsedRealtime(), old.busy, client.signedIn)
                 old.player.speed != p.speed -> LinkState(p.copy(position = old.positionNow()), SystemClock.elapsedRealtime(), old.busy, client.signedIn)

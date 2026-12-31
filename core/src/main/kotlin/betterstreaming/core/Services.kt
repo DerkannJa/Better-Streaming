@@ -391,15 +391,15 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
 
     fun close(app: String) { if (app in PLAYERS) shell("am force-stop $app") }
 
-    private companion object {
-        val PLAYERS = listOf("org.videolan.vlc", "is.xyz.mpv", "com.mxtech.videoplayer.ad")
-        val RELAY = Regex("""http://[0-9.]+:[0-9]+/[A-Za-z0-9_/.-]+""")
-        val TYPE = Regex("""[A-Za-z0-9/-]+""")
+    companion object {
+        private val PLAYERS = listOf("org.videolan.vlc", "is.xyz.mpv", "com.mxtech.videoplayer.ad")
+        private val RELAY = Regex("""http://[0-9.]+:[0-9]+/[A-Za-z0-9_/.-]+""")
+        private val TYPE = Regex("""[A-Za-z0-9/-]+""")
         val YOUTUBE = listOf("firetv.youtube", "youtube.tv", "smarttube", "teamsmart.videomanager")
-        val VIDEO = Regex("""[A-Za-z0-9_-]{6,20}""")
-        val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
-        val RECORD = Regex("""ActivityRecord\{(\w+)""")
-        val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")
+        private val VIDEO = Regex("""[A-Za-z0-9_-]{6,20}""")
+        private val PACKAGE = Regex("""[A-Za-z0-9_.]+""")
+        private val RECORD = Regex("""ActivityRecord\{(\w+)""")
+        private val ADDRESS = Regex("""https://[A-Za-z0-9:/?&=._%~+#-]+""")
     }
 }
 

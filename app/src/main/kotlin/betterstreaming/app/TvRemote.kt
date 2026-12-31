@@ -286,9 +286,10 @@ class TvRemote(private val app: Context) {
                         if (!trusts(to)) notify("${to.title}: Falls dort eine Nachfrage erscheint, „Immer zulassen“ bestätigen")
                         // Solange die App offen ist, steht meist schon eine Leitung; eine neue kostet rund eine Sekunde.
                         val fast = if (video == null || !trusts(to)) null else runCatching { onLine(to) { TvApps(::shell).youTubeFast(video) } }.onFailure { Log.i("BetterStreaming", "Schneller Start: $it") }.getOrNull()
-                        fast ?: fireTv(to) { shell -> TvApps(shell).youTube(video) }
+                        // Danach steht die Leitung für Pause und Weiter schon bereit.
+                        (fast ?: fireTv(to) { shell -> TvApps(shell).youTube(video) }).also { fireReady(to) }
                     }
-                }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
+                }, setByAdb = { to, play -> if (to.type != "Fire TV" || !trusts(to)) null else onLine(to) { setPlaying(TvApps.YOUTUBE, play) } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
         }
     }
@@ -344,10 +345,10 @@ class TvRemote(private val app: Context) {
 
     fun toggle() {
         val paused = state.value.player.status == PlayerState.Status.PAUSED
-        onAll { control(it) { if (paused) resume() else pause() } }
+        onAll { setPlaying(paused, it) }
     }
-    fun pause() = onAll { control(it) { pause() } }
-    fun resume() = onAll { control(it) { resume() } }
+    fun pause() = onAll { setPlaying(false, it) }
+    fun resume() = onAll { setPlaying(true, it) }
     fun setSpeed(speed: Double) = onAll { control(it) { setSpeed(speed) } }
     fun setSubtitles(language: String?) { active().forEach { l -> l.state.player.videoId?.let { id -> l.control(::report) { setSubtitles(id, language) } } } }
     private fun report(problem: Exception?) { if (problem != null) notify("Fernseher nicht erreichbar") }
@@ -413,7 +414,7 @@ class TvRemote(private val app: Context) {
         val end = { done(state.value.notice?.text.takeIf { state.value.player.videoId == null }) }
         when {
             state.value.selected.isEmpty() -> done("Erst in der App einen Fernseher wählen")
-            state.value.playing -> { val paused = state.value.player.status == PlayerState.Status.PAUSED; onAll(done = end) { control(it) { if (paused) resume() else pause() } } }
+            state.value.playing -> { val paused = state.value.player.status == PlayerState.Status.PAUSED; onAll(done = end) { setPlaying(paused, it) } }
             orLast && state.value.last != null -> playLast(end)
             else -> done("Am Fernseher läuft gerade nichts")
         }
