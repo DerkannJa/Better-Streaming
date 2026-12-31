@@ -276,7 +276,8 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
     private fun installed(options: String = "") =
         shell("pm list packages$options").lines().map { it.trim().removePrefix("package:") }.filter(PACKAGE::matches)
 
-    enum class YouTube { ALREADY, OPENED, MISSING }
+    /** [SENT]: YouTube war schon vorn und hat das Video direkt bekommen. */
+    enum class YouTube { ALREADY, SENT, OPENED, MISSING }
 
     /** Was gerade zu sehen ist; leer, wenn der Fire TV es nicht verrät. */
     private fun front(): String {
@@ -288,15 +289,17 @@ class TvApps(private val rest: (Long) -> Unit, private val shell: (String) -> St
      * Der schnelle Weg für den Normalfall: prüfen und starten in einem einzigen Befehl. Jeder weitere kostet am Stick eine
      * halbe Sekunde und mehr. Null, wenn der Fire TV schläft oder YouTube so nicht aufgeht; dann ist [youTube] dran.
      */
-    fun youTubeFast(video: String): YouTube? {
+    fun youTubeFast(video: String, whenOpen: Boolean = true): YouTube? {
         if (!VIDEO.matches(video)) return null
         val answer = shell(
             "case \"${'$'}(dumpsys power | grep mWakefulness=)\" in *Awake*) ;; *) echo bs-schlaf; exit;; esac; " +
-                "case \"${'$'}(dumpsys activity activities | grep ResumedActivity | grep -m1 ActivityRecord)\" in ${YOUTUBE.joinToString("|") { "*$it*" }}) echo bs-vorn; exit;; esac; " +
+                "case \"${'$'}(dumpsys activity activities | grep ResumedActivity | grep -m1 ActivityRecord)\" in " +
+                (if (whenOpen) "*firetv.youtube/*) echo bs-direkt;; " else "") + "${YOUTUBE.joinToString("|") { "*$it*" }}) echo bs-vorn; exit;; esac; " +
                 "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$video' -n com.amazon.firetv.youtube/dev.cobalt.app.MainActivity 2>&1",
         )
         if ("bs-vorn" in answer) return YouTube.ALREADY
         if ("Starting" !in answer || "Error" in answer || "Exception" in answer) return null
+        if ("bs-direkt" in answer) return YouTube.SENT
         // Das Video lädt schon; hier geht es nur noch darum, ob es wirklich zu sehen ist.
         repeat(8) { val now = front(); if (now.isEmpty() || YOUTUBE.any { it in now }) return YouTube.OPENED; rest(400) }
         return null

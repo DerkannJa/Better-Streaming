@@ -21,7 +21,7 @@ import java.util.List;
  * dafür jedes Mal ein eigenes Programm. Je Zeile eine Tastennummer, davor „+“ für gedrückt halten, „*“ für schnell
  * hintereinander tippen und „-“ für loslassen. „?“ nennt je Player App, Zustand, Stelle, Länge (ms) und was er kann,
  * „=App:ms“ springt. „>App,App“ spielt weiter und „|App,App“ hält an, Teile des Namens genügen: 2 = war schon so,
- * 1 = geschickt, 0 = kein passender Player. Sonst Antwort 1 oder 0; Ende der Eingabe beendet es.
+ * 1 = geschickt, 0 = kein passender Player. „)App,App“ nächstes und „(App,App“ voriges Video, „~ms:App,App“ springt. Sonst Antwort 1 oder 0; Ende der Eingabe beendet es.
  */
 public final class Keys {
     private static final long LONGEST = 40_000; // falls das Loslassen nie ankommt
@@ -43,6 +43,7 @@ public final class Keys {
                 if (line.equals("?")) { System.out.println(playing()); continue; }
                 if (line.startsWith("=")) { System.out.println(seek(line.substring(1)) ? "1" : "0"); continue; }
                 if (line.startsWith(">") || line.startsWith("|")) { System.out.println(set(line.substring(1).split(","), line.startsWith(">"))); continue; }
+                if (line.startsWith(")") || line.startsWith("(") || line.startsWith("~")) { System.out.println(move(line.charAt(0), line.substring(1)) ? "1" : "0"); continue; }
                 release();
                 char first = line.isEmpty() ? ' ' : line.charAt(0);
                 boolean plain = Character.isDigit(first);
@@ -108,6 +109,23 @@ public final class Keys {
             return 1;
         }
         return 0;
+    }
+
+    /** Nur wenn der Player es selbst anbietet; sonst geht der Befehl den Umweg über das Internet. */
+    private static boolean move(char how, String wish) throws Exception {
+        int split = how == '~' ? wish.indexOf(':') : -1;
+        long need = how == '~' ? PlaybackState.ACTION_SEEK_TO : how == ')' ? PlaybackState.ACTION_SKIP_TO_NEXT : PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+        for (MediaController c : players()) {
+            PlaybackState s = c.getPlaybackState();
+            boolean mine = false;
+            for (String app : wish.substring(split + 1).split(",")) mine |= c.getPackageName().contains(app);
+            if (!mine || s == null || (s.getActions() & need) == 0) continue;
+            if (how == '~') c.getTransportControls().seekTo(Long.parseLong(wish.substring(0, split)));
+            else if (how == ')') c.getTransportControls().skipToNext();
+            else c.getTransportControls().skipToPrevious();
+            return true;
+        }
+        return false;
     }
 
     private static void release() throws InterruptedException {

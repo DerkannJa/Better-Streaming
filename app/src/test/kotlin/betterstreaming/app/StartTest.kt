@@ -731,14 +731,17 @@ class StartTest {
     }
 
     @Test fun `Weiter wirkt sofort und wird wiederholt bis der Fernseher folgt`() {
-        val asked = java.util.concurrent.CopyOnWriteArrayList<Boolean>(); val ends = java.util.concurrent.CopyOnWriteArrayList<Exception?>()
+        val asked = java.util.concurrent.CopyOnWriteArrayList<Boolean>(); val moves = java.util.concurrent.CopyOnWriteArrayList<Move>(); val ends = java.util.concurrent.CopyOnWriteArrayList<Exception?>()
         val tv = Tv("Stick", Tv.Kind.DIAL, "http://127.0.0.1:1/YouTube", type = "Fire TV")
         // Die TV-App überhört den ersten Befehl, beim zweiten ist sie wach.
-        val link = TvLink(tv, "id", { _, _ -> null }, { _, play -> asked += play; asked.size > 1 }, { null }, {}, {})
+        val link = TvLink(tv, "id", { _, _, _ -> null }, { _, play -> asked += play; asked.size > 1 }, { _, how, may -> may().also { if (it) moves += how } }, { null }, {}, {})
         link.setPlaying(true) { ends += it }
         assertEquals(PlayerState.Status.PLAYING, link.state.player.status)
         until({ asked.toList() to ends.toList() }) { ends.isNotEmpty() }
         assertEquals(listOf(true, true), asked.toList()); assertNull(ends.single())
+        // Springen zeigt die neue Stelle sofort und geht genau einmal raus.
+        link.seekTo(90.0) { ends += it }; assertEquals(90.0, link.state.player.position, 0.01)
+        until({ moves.toList() to ends.toList() }) { ends.size == 2 }; assertEquals(listOf<Move>(Move.To(90.0)), moves.toList()); assertNull(ends.last()); ends.removeAt(1)
         // Ein neuer Tipp löst den alten ab.
         link.setPlaying(false) { ends += it }; assertEquals(PlayerState.Status.PAUSED, link.state.player.status)
         until({ asked.toList() }) { ends.size == 2 }; assertEquals(false, asked.last())

@@ -8,6 +8,8 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** [positionAt]: Zeitpunkt, zu dem die Position galt; der Fernseher meldet sie nur bei Änderungen. */
@@ -23,9 +25,11 @@ class TvLink(
     @Volatile var tv: Tv,
     deviceId: String,
     /** Öffnet YouTube dort per ADB, gleich mit dem Video. Null, wenn das Gerät kein Fire TV ist. */
-    private val openByAdb: (Tv, String?) -> TvApps.YouTube?,
+    private val openByAdb: (Tv, String?, Boolean) -> TvApps.YouTube?,
     /** Spielt dort per ADB weiter oder hält an. True: ist schon so, false: geschickt, null: geht nicht. Darf blockieren. */
     private val setByAdb: (Tv, Boolean) -> Boolean?,
+    /** Springt oder wechselt das Video per ADB; false, wenn das dort nicht geht. Fragt erst direkt vor dem Schicken, ob es noch darf. */
+    private val moveByAdb: (Tv, Move, () -> Boolean) -> Boolean,
     private val account: () -> Account?,
     private val onScreen: (String) -> Unit,
     private val onChange: (LinkState) -> Unit,
@@ -39,6 +43,8 @@ class TvLink(
     private val client: LoungeClient = LoungeClient("Better Streaming", deviceId, account = account.takeIf { tv.kind == Tv.Kind.CAST }, onState = { p -> show(p) })
 
     private var reported = PlayerState()
+    /** Wie oft hintereinander die offene TV-App einen direkt geschickten Link überhört hat. */
+    @Volatile private var ignored = 0
 
     /** Was zuletzt getippt wurde. Bis der Fernseher folgt, zeigt die App das und nicht seinen alten Stand. */
     private class Wish(val play: Boolean) { fun met(s: PlayerState.Status) = s == PlayerState.Status.AD || if (play) s == PlayerState.Status.PLAYING || s == PlayerState.Status.BUFFERING else s == PlayerState.Status.PAUSED }
@@ -122,7 +128,7 @@ class TvLink(
     fun play(link: YouTubeLink, mode: PlayMode, done: (Exception?) -> Unit) {
         // Der Start wartet nicht in der Schlange hinter Abfragen bei YouTube, die gerade noch laufen.
         val start = if (closed || tv.kind != Tv.Kind.DIAL || mode != PlayMode.NOW && link.videoId != null) null
-            else FutureTask { openByAdb(tv, link.videoId) }.also { thread(isDaemon = true, name = "tv-start", block = it::run) }
+            else FutureTask { openByAdb(tv, link.videoId, ignored < 2) }.also { thread(isDaemon = true, name = "tv-start", block = it::run) }
         run(done) { play(link, mode, start) }
     }
 
@@ -137,6 +143,13 @@ class TvLink(
         var trouble: Exception? = null
         val shown = try { start?.get() } catch (e: ExecutionException) { Log.w(TAG, "YouTube per ADB auf ${tv.title}", e); trouble = e.cause as? Exception ?: e; null }
         if (shown == TvApps.YouTube.OPENED) return opened(link)
+        if (shown == TvApps.YouTube.SENT && video != null) {
+            if (!client.connected) prepare()
+            if (shows(video, 4)) { ignored = 0; if (link.startSeconds > 0) seekTo(link.startSeconds.toDouble()) {}; return }
+            // Nimmt die offene TV-App den Link nicht an, geht es ab dem dritten Mal gleich über YouTube.
+            ignored++
+            return client.play(link)
+        }
         // YouTube ist schon vorn und verbunden: gleich los. Nur wenn nichts ankommt, wird neu verbunden.
         if (shown == TvApps.YouTube.ALREADY && client.connected && video != null) {
             if (runCatching { client.play(link) }.isSuccess && shows(video)) return
@@ -175,6 +188,27 @@ class TvLink(
     fun control(done: (Exception?) -> Unit, action: LoungeClient.() -> Unit) = run(done) {
         if (!client.connected) prepare()
         client.action()
+    }
+
+    fun seekTo(seconds: Double, done: (Exception?) -> Unit) {
+        change { it.copy(player = it.player.copy(position = seconds), positionAt = SystemClock.elapsedRealtime()) }
+        move(Move.To(seconds), done) { seekTo(seconds) }
+    }
+    fun next(done: (Exception?) -> Unit) = move(Move.Next, done) { next() }
+    fun previous(done: (Exception?) -> Unit) = move(Move.Previous, done) { previous() }
+
+    /** Erst direkt am Fire TV, sonst über YouTube. Genau einer der beiden Wege schickt, sonst übersprünge „Weiter“ zwei Videos. */
+    private fun move(how: Move, done: (Exception?) -> Unit, action: LoungeClient.() -> Unit) {
+        if (closed || tv.kind != Tv.Kind.DIAL) return control(done, action)
+        thread(isDaemon = true, name = "tv-sprung") {
+            val taken = AtomicBoolean()
+            val direct = FutureTask { moveByAdb(tv, how) { taken.compareAndSet(false, true) } }.also { thread(isDaemon = true, block = it::run) }
+            val sent = try { direct.get(700, TimeUnit.MILLISECONDS) } catch (e: Exception) {
+                // Hängt die Leitung, darf ab hier nur noch der andere Weg. Hat sie schon geschickt, zählt ihre Antwort.
+                if (e is TimeoutException && !taken.compareAndSet(false, true)) runCatching { direct.get(3, TimeUnit.SECONDS) }.getOrDefault(true) else false
+            }
+            if (sent) done(null) else control(done, action)
+        }
     }
 
     fun showVolume(percent: Int) = change { it.copy(player = it.player.copy(volume = percent)) }
@@ -232,7 +266,7 @@ class TvLink(
         }
 
         Log.w(TAG, "${tv.title} lehnt den Start per DIAL ab: $status")
-        val started = runCatching { openByAdb(tv, null) }.onFailure { Log.i(TAG, "Start per ADB: $it") }.getOrNull().let { it == TvApps.YouTube.OPENED || it == TvApps.YouTube.ALREADY }
+        val started = runCatching { openByAdb(tv, null, false) }.onFailure { Log.i(TAG, "Start per ADB: $it") }.getOrNull().let { it == TvApps.YouTube.OPENED || it == TvApps.YouTube.ALREADY }
         if (tv.screenId.isEmpty()) error("${tv.title} lehnt den Start von YouTube ab (Code $status). $CODE_HINT")
         repeat(if (started) 15 else 1) {
             if (client.isOnline(tv.screenId)) return tv.screenId

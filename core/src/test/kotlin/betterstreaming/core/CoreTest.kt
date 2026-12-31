@@ -356,17 +356,19 @@ class CoreTest {
 
     /** Führt den Befehl in einer echten Shell aus, mit nachgebauten Android-Befehlen. */
     @Test fun `YouTube startet mit einem einzigen Befehl`() {
-        fun run(awake: String, front: String, start: String = "Starting: Intent"): Pair<TvApps.YouTube?, Int> {
+        fun run(awake: String, front: String, start: String = "Starting: Intent", open: Boolean = true): Pair<TvApps.YouTube?, Int> {
             var calls = 0; var now = front
             val fake = { "dumpsys() { case \"\$1\" in power) echo '  mWakefulness=$awake';; *) echo '  mResumedActivity: ActivityRecord{1f2 u0 $now/.MainActivity t9}';; esac; }; am() { echo '$start'; }; " }
             val tv = TvApps({}) { c ->
                 calls++
                 ProcessBuilder("sh", "-c", fake() + c).redirectErrorStream(true).start().inputStream.reader().readText().also { if ("Starting" in it) now = "com.amazon.firetv.youtube" }
             }
-            return tv.youTubeFast("dQw4w9WgXcQ") to calls
+            return tv.youTubeFast("dQw4w9WgXcQ", open) to calls
         }
         assertEquals(TvApps.YouTube.OPENED to 2, run("Awake", "com.spocky.projengmenu")) // ein Start, eine Kontrolle danach
-        assertEquals(TvApps.YouTube.ALREADY to 1, run("Awake", "com.amazon.firetv.youtube"))
+        assertEquals(TvApps.YouTube.SENT to 1, run("Awake", "com.amazon.firetv.youtube")) // schon offen: Video trotzdem direkt
+        assertEquals(TvApps.YouTube.ALREADY to 1, run("Awake", "com.amazon.firetv.youtube", open = false))
+        assertEquals(TvApps.YouTube.ALREADY to 1, run("Awake", "org.smarttube.stable"))
         assertEquals(null to 1, run("Dreaming", "com.spocky.projengmenu"))
         assertEquals(null to 1, run("Awake", "com.spocky.projengmenu", "Error: Activity class does not exist"))
         assertNull(TvApps({}) { error("nichts davon darf in die Shell") }.youTubeFast("a';reboot'"))

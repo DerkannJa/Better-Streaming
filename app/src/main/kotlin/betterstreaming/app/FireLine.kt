@@ -10,6 +10,9 @@ import dadb.Dadb
 import java.util.zip.CRC32
 import okio.Buffer
 
+/** Was sich am laufenden Video ohne Umweg über das Internet ändern lässt. */
+sealed interface Move { data object Next : Move; data object Previous : Move; data class To(val seconds: Double) : Move }
+
 /** Offene Leitung zum Fire TV mit dem Helfer für schnelle Tasten. Ohne ihn geht es langsam über „input“. Nur von einem Thread aus benutzen. */
 internal class FireLine(private val app: Context, private val adb: Dadb) : AutoCloseable {
     private var helper: AdbShellStream? = null
@@ -61,6 +64,9 @@ internal class FireLine(private val app: Context, private val adb: Dadb) : AutoC
         if (play) press("224")
         return when (question((if (play) ">" else "|") + apps.joinToString(","))) { "2" -> true; "1" -> false; else -> null }
     }
+
+    /** Sprung oder Videowechsel beim Player selbst; false, wenn er das nicht anbietet. */
+    fun move(apps: List<String>, how: Move) = question(when (how) { Move.Next -> ")"; Move.Previous -> "("; is Move.To -> "~${(how.seconds * 1000).toLong().coerceAtLeast(0)}:" } + apps.joinToString(",")) == "1"
 
     private fun line(stream: AdbShellStream): String {
         while ('\n' !in rest) when (val p = stream.read()) {

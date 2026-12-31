@@ -283,15 +283,16 @@ class TvRemote(private val app: Context) {
             links.getOrPut(key) {
                 // Jede Verbindung braucht eine eigene Kennung, sonst hält YouTube sie für dieselbe Fernbedienung.
                 val id = UUID.nameUUIDFromBytes("${deviceId()}/$key".toByteArray()).toString()
-                TvLink(tv, id, openByAdb = { to, video ->
+                TvLink(tv, id, openByAdb = { to, video, whenOpen ->
                     if (to.type != "Fire TV") null else {
                         if (!trusts(to)) notify("${to.title}: Falls dort eine Nachfrage erscheint, „Immer zulassen“ bestätigen")
                         // Solange die App offen ist, steht meist schon eine Leitung; eine neue kostet rund eine Sekunde.
-                        val fast = if (video == null || !trusts(to)) null else runCatching { onLine(to) { TvApps(::shell).youTubeFast(video) } }.onFailure { Log.i("BetterStreaming", "Schneller Start: $it") }.getOrNull()
+                        val fast = if (video == null || !trusts(to)) null else runCatching { onLine(to) { TvApps(::shell).youTubeFast(video, whenOpen) } }.onFailure { Log.i("BetterStreaming", "Schneller Start: $it") }.getOrNull()
                         // Danach steht die Leitung für Pause und Weiter schon bereit.
                         (fast ?: fireTv(to) { shell -> TvApps(shell).youTube(video) }).also { fireReady(to) }
                     }
-                }, setByAdb = { to, play -> if (to.type != "Fire TV" || !trusts(to)) null else onLine(to) { setPlaying(TvApps.YOUTUBE, play) } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
+                }, setByAdb = { to, play -> if (to.type != "Fire TV" || !trusts(to)) null else onLine(to) { setPlaying(TvApps.YOUTUBE, play) } },
+                    moveByAdb = { to, how, may -> to.type == "Fire TV" && trusts(to) && onLine(to) { may() && move(TvApps.YOUTUBE, how) } }, account = accounts::current, onScreen = { found -> edit(key) { it.copy(screenId = found) } }) { s -> state.update { it.copy(links = it.links + (key to s)) } }
             }.tv = tv
         }
     }
@@ -482,9 +483,9 @@ class TvRemote(private val app: Context) {
     } catch (e: java.util.concurrent.ExecutionException) { throw e.cause as? Exception ?: e }
     private fun closeLine() { runCatching { line?.second?.close() }; line = null }
 
-    fun next() = onAll { control(it) { next() } }
-    fun previous() = onAll { control(it) { previous() } }
-    fun seekTo(seconds: Double) = onAll { control(it) { seekTo(seconds) } }
+    fun next() = onAll { next(it) }
+    fun previous() = onAll { previous(it) }
+    fun seekTo(seconds: Double) = onAll { seekTo(seconds, it) }
     fun jump(by: Double) = seekTo(state.value.shown.positionNow() + by)
 
     /** Jedes Gerät behält seine eigene Lautstärke und wird nur um denselben Schritt verändert. */
