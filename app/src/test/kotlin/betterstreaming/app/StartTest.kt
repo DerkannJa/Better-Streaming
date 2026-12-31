@@ -61,7 +61,7 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen")); compose.onNodeWithText("App am Fernseher öffnen").performClick()
             compose.onNodeWithTag("titel").performScrollToNode(hasText("Crunchyroll")); compose.onNodeWithText("Crunchyroll").assertExists()
-            compose.onNodeWithContentDescription("Gerät wählen").performClick()
+            compose.onNodeWithTag("titel").performScrollToNode(hasContentDescription("Gerät wählen")); compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Multishare").performClick()
             compose.onNodeWithText("Dieses Handy").assertExists()
             compose.onNodeWithText("Erst einen Fernseher ankreuzen").assertExists()
