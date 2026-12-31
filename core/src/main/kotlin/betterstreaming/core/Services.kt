@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** [catalog]: Namen bei JustWatch. [packages]: Teile des App-Namens am Fernseher, in Suchreihenfolge. */
-enum class Service(val label: String, val home: String, internal val catalog: Set<String>, internal val packages: List<String>, private val hosts: List<String>) {
+enum class Service(val label: String, val home: String, internal val catalog: Set<String>, val packages: List<String>, private val hosts: List<String>) {
     CRUNCHYROLL("Crunchyroll", "https://www.crunchyroll.com/", setOf("crunchyroll"), listOf("crunchyroll"), listOf("crunchyroll.com")),
     NETFLIX("Netflix", "https://www.netflix.com/", setOf("netflix", "netflixbasicwithads"), listOf("netflix.ninja", "netflix"), listOf("netflix.com")),
     DISNEY("Disney+", "https://www.disneyplus.com/", setOf("disneyplus"), listOf("disneyplus"), listOf("disneyplus.com")),
