@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.*
@@ -161,6 +162,10 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     fun back() { last = trail.removeLastOrNull() ?: Page.YOUTUBE; onPage(last) }
     BackHandler(trail.isNotEmpty() || page != Page.YOUTUBE) { back() }
     val titles = remember { TitlesMemory() }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    // Führt etwas auf eine andere Seite, etwa eine Meldung, liegt sonst noch das Einstellungsblatt darüber.
+    val arrived = remember { booleanArrayOf(false) }
+    LaunchedEffect(page, shared, visit, Folds.changes) { if (arrived[0]) settings = false; arrived[0] = true }
     val kept = rememberSaveableStateHolder()
     val webUi by app.webCast.ui.collectAsStateWithLifecycle()
     val fireUi by app.fire.ui.collectAsStateWithLifecycle()
@@ -232,7 +237,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle, app.fire::hold) { onKeys(true) } }
                 ShortNavigationBar {
                     Page.entries.forEach { p ->
-                        ShortNavigationBarItem(page == p, { if (p == Page.YOUTUBE && page == p) small = true; if (p == Page.WEB && page == p) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
+                        ShortNavigationBarItem(page == p, { val covered = settings; settings = false; if (p == Page.YOUTUBE && page == p) small = true; if (p == Page.WEB && page == p && !covered) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
                     }
                 }
             }
@@ -257,8 +262,10 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }
+                        IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Einstellungen") }
                     }
                 } }
+                if (settings && !fullscreen) SettingsPage(app, Modifier.fillMaxSize(), { onPicking(true) }) { settings = false }
             }
         }
     }
@@ -268,7 +275,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     SheetHost(sheets, if (here != null && small) with(density) { tubeHeight.toDp() } + 16.dp else 0.dp, Modifier.zIndex(1f))
     if (!BuildConfig.DEBUG) { AllowUpdates(); AskUpdate() }
     if (keys && ui.fireTvs.isNotEmpty()) RemoteSheet(ui, remote) { onKeys(false) }
-    if (picking) TvPicker(ui, remote) { onPicking(false); remote.asked(); if (!remote.ui.value.ready) waiting = null }
+    if (picking) TvPicker(ui, remote, { onPicking(false); remote.asked(); if (!remote.ui.value.ready) waiting = null; settings = true }) { onPicking(false); remote.asked(); if (!remote.ui.value.ready) waiting = null }
     val link = waiting
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })

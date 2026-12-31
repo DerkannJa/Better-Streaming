@@ -80,7 +80,7 @@ internal fun FilmListSection(lists: FilmLists) {
     fun go() { focus.clearFocus(); lists.make(wish) }
     Stay(asking)
     if (asking) KeyDialog(lists) { ok -> asking = false; if (ok && ui.locked) go() }
-    Fold("listen", if (ui.saved.isEmpty()) "Meine Filmlisten" else "Meine Filmlisten (${ui.saved.size})") {
+    Fold("listen", if (ui.saved.isEmpty()) "Meine Filmlisten" else "Meine Filmlisten (${ui.saved.size})", fixed = true) {
         OutlinedTextField(
             wish, { wish = it.take(300) }, Modifier.fillMaxWidth().testTag("wunsch"), label = { Text("Welche Liste möchtest du?") }, placeholder = { Text(if (ui.hasKey) "Alle Marvel-Filme in Reihenfolge" else "Die besten Fantasyfilme") },
             maxLines = 3, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
@@ -95,10 +95,7 @@ internal fun FilmListSection(lists: FilmLists) {
             }
         }
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (!ui.hasKey) {
-            if (!ui.locked) Text("Bestenlisten gehen sofort. Mit einem Claude-Schlüssel auch jeder andere Wunsch, etwa Filmreihen.", style = MaterialTheme.typography.bodySmall)
-            TextButton({ asking = true }, contentPadding = PaddingValues(0.dp)) { Text("Claude-Schlüssel eintragen") }
-        }
+        if (ui.locked) TextButton({ asking = true }, contentPadding = PaddingValues(0.dp)) { Text("Claude-Schlüssel eintragen") }
         ui.saved.forEach { list ->
             key(list.id) {
                 val done = list.titles.count(seen::has)
@@ -109,12 +106,11 @@ internal fun FilmListSection(lists: FilmLists) {
                 }
             }
         }
-        if (ui.hasKey) TextButton(lists::forgetKey, contentPadding = PaddingValues(0.dp)) { Text("Claude-Schlüssel entfernen") }
     }
 }
 
 @Composable
-private fun KeyDialog(lists: FilmLists, onClose: (Boolean) -> Unit) {
+internal fun KeyDialog(lists: FilmLists, onClose: (Boolean) -> Unit) {
     var key by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }

@@ -265,25 +265,21 @@ internal fun ResumeSection(list: ResumeList, onPick: (Resume) -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { list.refresh() }
     Stay(login)
     if (login) NetflixLogin({ list.connect(it); login = false }) { login = false }
-    Fold("weiter", "Weiterschauen", ui.items.values.sumOf { it.size }.takeIf { it > 0 }?.let { "$it angefangen" }) {
+    Fold("weiter", "Weiterschauen", fixed = true) {
         for (service in listOf(Service.CRUNCHYROLL, Service.NETFLIX)) {
             Text(service.label, style = MaterialTheme.typography.titleSmall)
             val items = ui.items[service].orEmpty()
             if (items.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(items, { it.url }) { ResumeCard(it, onPick) } }
             when {
                 service !in ui.linked && service == Service.NETFLIX -> FilledTonalButton({ login = true }) { Text("Bei Netflix anmelden") }
-                service !in ui.linked -> Text("Kommt, sobald du unten bei MyAnimeList Crunchyroll verbunden hast.", style = MaterialTheme.typography.bodySmall)
+                service !in ui.linked -> Text("Kommt, sobald du Crunchyroll in den Einstellungen verbunden hast.", style = MaterialTheme.typography.bodySmall)
                 service in ui.signIn && service == Service.NETFLIX -> FilledTonalButton({ login = true }) { Text("Neu bei Netflix anmelden") }
-                service in ui.signIn -> Text("Die Anmeldung ist abgelaufen, bitte unten bei MyAnimeList neu verbinden.", style = MaterialTheme.typography.bodySmall)
+                service in ui.signIn -> Text("Die Anmeldung ist abgelaufen, bitte in den Einstellungen neu anmelden.", style = MaterialTheme.typography.bodySmall)
                 service in ui.problem -> Text(ui.problem.getValue(service), style = MaterialTheme.typography.bodySmall)
                 items.isEmpty() -> Text(if (ui.busy) "Wird geladen" else "Nichts angefangen", style = MaterialTheme.typography.bodySmall)
             }
         }
-        Row {
-            TextButton({ list.refresh(true) }, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text(if (ui.busy) "Wird geladen" else "Aktualisieren") }
-            Spacer(Modifier.width(24.dp))
-            if (Service.NETFLIX in ui.linked) TextButton(list::disconnectNetflix, contentPadding = PaddingValues(0.dp)) { Text("Netflix trennen") }
-        }
+        TextButton({ list.refresh(true) }, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text(if (ui.busy) "Wird geladen" else "Aktualisieren") }
     }
 }
 
@@ -298,7 +294,7 @@ private fun ResumeCard(item: Resume, onPick: (Resume) -> Unit) = Column(Modifier
 }
 
 @Composable
-private fun NetflixLogin(onDone: (NetflixHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+internal fun NetflixLogin(onDone: (NetflixHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     val context = LocalContext.current
     var address by remember { mutableStateOf(NetflixPage.URL) }
     var history by remember { mutableStateOf<NetflixHistory?>(null) }

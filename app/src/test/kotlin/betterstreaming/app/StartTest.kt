@@ -59,9 +59,8 @@ class StartTest {
 
     @Test fun `Multishare und Dienste sind erreichbar`() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen")); compose.onNodeWithText("App am Fernseher öffnen").performClick()
-            compose.onNodeWithTag("titel").performScrollToNode(hasText("Crunchyroll")); compose.onNodeWithText("Crunchyroll").assertExists()
-            compose.onNodeWithTag("titel").performScrollToNode(hasContentDescription("Gerät wählen")); compose.onNodeWithContentDescription("Gerät wählen").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen"))
+            compose.onNodeWithText("MagentaTV").assertExists(); compose.onNodeWithContentDescription("Gerät wählen").performClick()
             compose.onNodeWithText("Multishare").performClick()
             compose.onNodeWithText("Dieses Handy").assertExists()
             compose.onNodeWithText("Erst einen Fernseher ankreuzen").assertExists()
@@ -314,10 +313,10 @@ class StartTest {
         }
     }
 
-    @Test fun `Suche von Hand steht im Geraetemenue`() {
+    @Test fun `Suche von Hand steht in den Einstellungen`() {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithContentDescription("Gerät wählen").performClick()
-            compose.onNodeWithText("Nach Updates suchen").assertExists()
+            compose.onNodeWithText("Einstellungen").performScrollTo().performClick(); compose.onNodeWithText("Nach Updates suchen").assertExists(); compose.onNodeWithText("Abspielen auf").assertDoesNotExist()
         }
     }
 
@@ -673,7 +672,7 @@ class StartTest {
     @Test fun `MyAnimeList meldet sich in der App an`() {
         app.getSharedPreferences("mal", Context.MODE_PRIVATE).edit().putString("client", "0123456789abcdef").commit()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList")); compose.onNodeWithText("MyAnimeList").performClick()
+            compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("Serien").performClick()
             compose.onNodeWithTag("titel").performScrollToNode(hasText("Mit MyAnimeList verbinden")); compose.onNodeWithText("Mit MyAnimeList verbinden").performClick()
             compose.onNodeWithText("Anmelden").performClick()
             compose.onNodeWithText("myanimelist.net").assertExists(); compose.onNodeWithContentDescription("Anmeldung abbrechen").performClick()
@@ -1024,17 +1023,18 @@ class StartTest {
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 
-    @Test fun `Abschnitte sind zugeklappt und merken sich ihren Zustand`() {
-        repeat(2) { round ->
-            ActivityScenario.launch(MainActivity::class.java).use {
-                compose.onNodeWithText("Filme & Serien").performClick()
-                compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen")); val apps = compose.onNodeWithText("App am Fernseher öffnen"); apps.assertIsDisplayed()
-                if (round == 0) { compose.onNodeWithText("Mit MyAnimeList verbinden").assertDoesNotExist(); compose.onNodeWithText("Disney+").assertDoesNotExist(); apps.performClick() }
-                compose.onNodeWithText("Disney+").assertExists()
-                // MyAnimeList steht unter allen anderen.
-                compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList"))
-                assertTrue(compose.onNodeWithText("MyAnimeList").fetchSemanticsNode().positionInRoot.y > compose.onNodeWithText("Disney+").fetchSemanticsNode().positionInRoot.y)
-            }
+    @Test fun `Reiter trennen Filme, Serien und Listen, Einstellungen liegen hinter dem Zahnrad`() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            fun back() { compose.waitForIdle(); it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+            compose.onNodeWithText("Filme & Serien").performClick()
+            compose.onNodeWithText("Was schauen wir?").assertExists(); compose.onNodeWithText("MyAnimeList").assertDoesNotExist()
+            compose.onNodeWithText("Filme").performClick(); compose.onNodeWithText("Neu bei deinen Diensten").assertExists(); compose.onNodeWithText("MyAnimeList").assertDoesNotExist()
+            compose.onNodeWithText("Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList"))
+            compose.onNodeWithText("Listen").performClick(); compose.onNodeWithText("Meine Filmlisten").assertExists(); compose.onNodeWithTag("titel").performScrollToNode(hasText("Für später"))
+            compose.onNodeWithText("Einstellungen").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Einstellungen").performClick()
+            for (name in listOf("Netflix", "Crunchyroll", "Claude", "Verwalten")) compose.onNodeWithText(name).assertExists()
+            back(); compose.onNodeWithContentDescription("Einstellungen schließen").assertDoesNotExist(); compose.onNodeWithText("Meine Filmlisten").assertExists()
         }
     }
 

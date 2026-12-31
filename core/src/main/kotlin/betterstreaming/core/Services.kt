@@ -82,15 +82,17 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         parseLookup(ask(LOOKUP, JSONObject().put("ids", JSONArray(part))))
     }
 
+    private fun own(series: Boolean) = own().put("objectTypes", JSONArray(listOf(if (series) "SHOW" else "MOVIE")))
+
     /** Beliebtes, nur aus den eigenen Diensten. */
-    fun popular(): List<Title> = parse(ask(POPULAR, JSONObject().put("n", 30).put("f", own()))).filter { it.offers.isNotEmpty() }
+    fun popular(series: Boolean): List<Title> = parse(ask(POPULAR, JSONObject().put("n", 30).put("f", own(series)))).filter { it.offers.isNotEmpty() }
 
     /** Neu bei den eigenen Diensten. */
-    fun fresh(): List<Title> {
-        val edges = JSONObject(ask(FRESH, JSONObject().put("f", own()))).optJSONObject("data")?.optJSONObject("newTitles")?.optJSONArray("edges")
+    fun fresh(series: Boolean): List<Title> {
+        val edges = JSONObject(ask(FRESH, JSONObject().put("f", own(series)))).optJSONObject("data")?.optJSONObject("newTitles")?.optJSONArray("edges")
             ?: throw LoungeException("Suche liefert keine lesbare Antwort")
         return (0 until edges.length()).mapNotNull { edges.getJSONObject(it).optJSONObject("node") }
-            .mapNotNull { node -> title(node.optJSONObject("show") ?: node) }.filter { it.offers.isNotEmpty() }.distinctBy { it.id }
+            .mapNotNull { node -> title(node.optJSONObject("show") ?: node) }.filter { it.offers.isNotEmpty() && it.series == series }.distinctBy { it.id }
     }
 
     /** Auswahl für „Was schauen wir?“, gut bewertet zuerst gefiltert, aber nicht sortiert. */

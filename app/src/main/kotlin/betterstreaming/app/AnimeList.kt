@@ -100,6 +100,23 @@ class AnimeList(private val app: Context, private val make: (String) -> MyAnimeL
     }
 }
 
+@Composable
+internal fun AnimeRefresh(anime: AnimeList) {
+    val ui by anime.ui.collectAsStateWithLifecycle()
+    val crunchy = (LocalContext.current.applicationContext as StreamingApp).crunchy
+    val sync by crunchy.ui.collectAsStateWithLifecycle()
+    LaunchedEffect(ui.connected) { anime.refresh() }
+    LaunchedEffect(ui.connected, sync.connected) { if (ui.connected) crunchy.refresh() }
+}
+
+/** Ob bei MyAnimeList oder Crunchyroll etwas auf dich wartet. */
+@Composable
+internal fun AnimeList.alert(): Boolean {
+    val now by ui.collectAsStateWithLifecycle()
+    val sync by (LocalContext.current.applicationContext as StreamingApp).crunchy.ui.collectAsStateWithLifecycle()
+    return now.connected && (now.problem != null || !sync.busy && sync.hint() != null)
+}
+
 /** [onFind]: sucht den Titel bei den eigenen Diensten. */
 @Composable
 internal fun AnimeSection(anime: AnimeList, onRead: (String) -> Unit = {}, onFind: (String) -> Unit) {
@@ -113,7 +130,7 @@ internal fun AnimeSection(anime: AnimeList, onRead: (String) -> Unit = {}, onFin
     LaunchedEffect(ui.connected) { anime.refresh() }
     // Außerhalb des Abschnitts, damit der Abgleich auch zugeklappt läuft.
     LaunchedEffect(ui.connected, sync.connected) { if (ui.connected) crunchy.refresh() }
-    Fold("anime", "MyAnimeList", ui.problem ?: if (ui.connected) sync.hint() else null) {
+    Fold("anime", "MyAnimeList", fixed = true) {
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (!ui.connected) FilledTonalButton({ setup = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Mit MyAnimeList verbinden") }
         else {
@@ -135,7 +152,7 @@ internal fun AnimeSection(anime: AnimeList, onRead: (String) -> Unit = {}, onFin
             val (rated, unrated) = ui.finished.partition { it.score > 0 }
             if (unrated.isNotEmpty()) Fold("bewerten", "Noch nicht bewertet (${unrated.size})", inner = true) { Scores(unrated) { rating = it } }
             if (rated.isNotEmpty()) Fold("bewertet", "Bewertet (${rated.size})", inner = true) { Scores(rated) { rating = it } }
-            CrunchySection(sync, crunchy, onRead) { TextButton(anime::disconnect, contentPadding = PaddingValues(0.dp)) { Text("MyAnimeList trennen") } }
+            CrunchySection(sync, crunchy, onRead)
         }
     }
     Stay(setup || adding || login != null || rating != null)
@@ -195,7 +212,7 @@ internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(ve
 }
 
 @Composable
-private fun MalSetup(anime: AnimeList, onLogin: (String) -> Unit, onClose: () -> Unit) {
+internal fun MalSetup(anime: AnimeList, onLogin: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     var client by remember { mutableStateOf(anime.client) }
     fun open(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }

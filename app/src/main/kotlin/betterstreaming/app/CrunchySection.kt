@@ -27,22 +27,19 @@ import betterstreaming.core.CrunchyMatch
 import betterstreaming.core.Seen
 
 @Composable
-internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, onRead: (String) -> Unit = {}, accounts: @Composable () -> Unit) {
+internal fun CrunchySection(ui: CrunchyUi, sync: CrunchySync, onRead: (String) -> Unit = {}) {
     var login by remember { mutableStateOf(false) }
-    var extra by remember { mutableStateOf(false) }
     var assigning by remember { mutableStateOf<Seen?>(null) }
-    CrunchyStatus(ui, sync, { login = true }, { extra = true }, accounts, onRead) { assigning = it }
-    Stay(login || extra || assigning != null)
-    if (extra) CrunchyLogin(true, { extra = false; sync.takeOver(it) }) { extra = false; CrunchyPage.forgetExtra() }
+    CrunchyStatus(ui, sync, { login = true }, onRead) { assigning = it }
+    Stay(login || assigning != null)
     if (login) CrunchyLogin(false, { login = false; sync.connect(it) }) { login = false }
     assigning?.let { CrunchyAssign(it, sync) { assigning = null } }
 }
 
 @Composable
-internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onExtra: () -> Unit = {}, accounts: @Composable () -> Unit = {}, onRead: (String) -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit, onRead: (String) -> Unit = {}, onAssign: (Seen) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (!ui.connected) {
         FilledTonalButton(onLogin, Modifier.fillMaxWidth().height(56.dp)) { Text("Crunchyroll automatisch abgleichen") }
-        accounts()
         return@Column
     }
     val read by CrunchyPage.count.collectAsStateWithLifecycle()
@@ -106,6 +103,11 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
             }
         }
     }
+}
+
+/** Was beim Abgleich von Hand geregelt wurde, zum Zurückholen. */
+@Composable
+internal fun CrunchyRules(ui: CrunchyUi, sync: CrunchySync) {
     val ruled = ui.ruled.distinctBy { it.key }
     if (ruled.isNotEmpty()) Fold("geregelt", "Ausgeblendet oder zugeordnet (${ruled.size})", inner = true) {
         ruled.forEach { s ->
@@ -114,11 +116,6 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
                 TextButton({ sync.restore(s) }, enabled = !ui.busy) { Text("Zurückholen") }
             }
         }
-    }
-    Fold("konten", "Accounts", inner = true) {
-        if (ui.last > 0 && ui.plan.isEmpty()) TextButton(onExtra, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text("Weiteren Account einmalig übernehmen") }
-        TextButton(sync::disconnect, contentPadding = PaddingValues(0.dp)) { Text("Crunchyroll trennen") }
-        accounts()
     }
 }
 
@@ -151,7 +148,7 @@ private fun CrunchyAssign(seen: Seen, sync: CrunchySync, onClose: () -> Unit) {
 }
 
 @Composable
-private fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+internal fun CrunchyLogin(extra: Boolean, onDone: (CrunchyHistory) -> Unit, onClose: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     val context = LocalContext.current
     var address by remember { mutableStateOf(CrunchyPage.URL) }
     var history by remember { mutableStateOf<CrunchyHistory?>(null) }

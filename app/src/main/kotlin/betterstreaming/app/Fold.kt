@@ -40,25 +40,28 @@ internal object Folds {
     const val EXTRA = "abschnitte"
     var changes by mutableIntStateOf(0)
         private set
+    /** Der zuletzt verlangte Abschnitt, bis die Seite dorthin gesprungen ist. */
+    var wanted by mutableStateOf<String?>(null)
 
     fun open(context: Context, keys: List<String>) {
         context.getSharedPreferences("sections", Context.MODE_PRIVATE).edit().apply { keys.forEach { putBoolean(it, true) } }.apply()
         changes++
+        wanted = keys.firstOrNull()
     }
 }
 
-/** Aufklappbarer Abschnitt. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man zugeklappt wissen sollte. */
+/** Aufklappbarer Abschnitt, mit [fixed] nur eine Karte mit Überschrift. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man zugeklappt wissen sollte. */
 @Composable
-internal fun Fold(key: String, label: String, note: String? = null, inner: Boolean = false, start: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun Fold(key: String, label: String, note: String? = null, inner: Boolean = false, start: Boolean = false, fixed: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("sections", Context.MODE_PRIVATE) }
-    var open by remember(key, Folds.changes) { mutableStateOf(prefs.getBoolean(key, start)) }
+    var open by remember(key, fixed, Folds.changes) { mutableStateOf(fixed || prefs.getBoolean(key, start)) }
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(TIME), label = "Pfeil")
     val body = @Composable {
         Column {
             Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open; prefs.edit().putBoolean(key, open).apply() }
-                    .semantics { heading(); stateDescription = if (open) "aufgeklappt" else "zugeklappt" }
+                (if (fixed) Modifier.fillMaxWidth().semantics { heading() } else Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open; prefs.edit().putBoolean(key, open).apply() }
+                    .semantics { heading(); stateDescription = if (open) "aufgeklappt" else "zugeklappt" })
                     .heightIn(min = if (inner) 48.dp else 56.dp).padding(horizontal = if (inner) 0.dp else 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -66,7 +69,7 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
                     Text(label, style = if (inner) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                     if (!open) note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
-                Icon(Icons.Default.ExpandMore, null, Modifier.rotate(turn))
+                if (!fixed) Icon(Icons.Default.ExpandMore, null, Modifier.rotate(turn))
             }
             AnimatedVisibility(
                 open,

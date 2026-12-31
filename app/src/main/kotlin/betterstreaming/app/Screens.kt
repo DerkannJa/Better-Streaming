@@ -44,7 +44,7 @@ fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme 
 /** Normal: antippen wählt genau ein Gerät. Mit Multishare: mehrere ankreuzen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
+fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var codeOpen by remember { mutableStateOf(false) }
     var multi by remember { mutableStateOf(ui.selected.size > 1 || ui.withPhone) }
@@ -170,16 +170,14 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onClose: () -> Unit) {
             }
             }
             HorizontalDivider(Modifier.padding(top = 16.dp))
-            YouTubeLinksRow()
-            ProfileHelperRow()
-            VersionRow()
+            TextButton(onSettings, Modifier.fillMaxWidth().height(56.dp)) { Text("Einstellungen") }
         }
     }
 }
 
 /** Installierte Version und Suche von Hand. */
 @Composable
-private fun VersionRow() {
+internal fun VersionRow() {
     val context = LocalContext.current
     val update by Updates.ui.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {

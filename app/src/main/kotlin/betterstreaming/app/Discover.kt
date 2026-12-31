@@ -57,7 +57,7 @@ internal fun Facts(title: Title, onImdb: (String) -> Unit) {
 
 @Composable
 internal fun Shelf(key: String, label: String, titles: List<Title>?, onPick: (Title) -> Unit) {
-    Fold(key, label) {
+    Fold(key, label, fixed = true) {
         // Steht von Anfang an da, damit beim Laden nichts verrutscht.
         if (titles.isNullOrEmpty()) Text(if (titles == null) "Wird geladen" else "Gerade nicht erreichbar")
         else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
@@ -100,7 +100,7 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
             status = if (three.isEmpty()) "Dazu gibt es bei deinen Diensten nichts" else null
         }
     }
-    Fold("vorschlag", "Was schauen wir?") {
+    Fold("vorschlag", "Was schauen wir?", fixed = true) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Length.entries.forEach { FilterChip(it == length, { length = it }, { Text(it.label) }) } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Mood.entries.forEach { FilterChip(it == mood, { mood = it }, { Text(it.label) }) } }
         Button(::pick, Modifier.fillMaxWidth().height(56.dp), enabled = status != "Sucht") { Text(if (three.isEmpty()) "Drei Vorschläge" else "Drei andere") }

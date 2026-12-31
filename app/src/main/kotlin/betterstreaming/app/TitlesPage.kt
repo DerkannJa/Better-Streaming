@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalFocusManager
@@ -42,26 +43,34 @@ import kotlinx.coroutines.withContext
 class TitlesMemory {
     internal var query by mutableStateOf("")
     internal var titles by mutableStateOf(emptyList<Title>())
-    internal var fresh by mutableStateOf<List<Title>?>(null)
-    internal var popular by mutableStateOf<List<Title>?>(null)
+    /** Je Art: true für Serien. Fehlt, solange es noch nie geladen wurde. */
+    internal var fresh by mutableStateOf(emptyMap<Boolean, List<Title>>())
+    internal var popular by mutableStateOf(emptyMap<Boolean, List<Title>>())
     internal var details by mutableStateOf<Title?>(null)
 }
 
-/** Eine Suche über alle Anbieter, darunter die Merkliste. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
+enum class TitlesTab(val label: String) { START("Start"), MOVIES("Filme"), SERIES("Serien"), LISTS("Listen") }
+
+/** Eine Suche über alle Anbieter, darunter vier Reiter. Eigene Dienste öffnen am gewählten Fernseher, andere auf Tipp im Browser. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modifier, anime: AnimeList? = null, resume: ResumeList? = null, series: CrunchySeries? = null, onTrailer: (Title) -> Unit = {}, memory: TitlesMemory = remember { TitlesMemory() }, lists: FilmLists? = null, onImdb: (String) -> Unit = {}, castButton: @Composable () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
-    val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    // Wo man vor der Suche stand; dorthin führt „Zurück“.
-    var row by rememberSaveable { mutableIntStateOf(0) }
-    var offset by rememberSaveable { mutableIntStateOf(0) }
-    fun search(now: String) {
-        if (text.isBlank() && now.isNotBlank()) { row = list.firstVisibleItemIndex; offset = list.firstVisibleItemScrollOffset; if (row > 0) list.requestScrollToItem(0) }
-        text = now
+    var tab by rememberSaveable { mutableStateOf(TitlesTab.START) }
+    // Jeder Reiter und die Suche behalten ihre eigene Stelle.
+    val places = TitlesTab.entries.associateWith { rememberLazyListState() }
+    val results = rememberLazyListState()
+    fun search(now: String) { if (text.isBlank() && now.isNotBlank()) results.requestScrollToItem(0); text = now }
+    BackHandler(text.isNotEmpty()) { text = ""; focus.clearFocus() }
+    // Eine Meldung führt zu ihrem Abschnitt.
+    LaunchedEffect(Folds.wanted) {
+        val key = Folds.wanted ?: return@LaunchedEffect
+        text = ""; memory.details = null; lists?.close()
+        tab = when (key) { "anime" -> TitlesTab.SERIES; "merken" -> TitlesTab.LISTS; else -> tab }
+        if (tab == TitlesTab.SERIES) places.getValue(tab).requestScrollToItem(2) else if (tab == TitlesTab.LISTS && lists != null) places.getValue(tab).requestScrollToItem(1)
+        Folds.wanted = null
     }
-    BackHandler(text.isNotEmpty()) { text = ""; focus.clearFocus(); scope.launch { withFrameNanos {}; list.scrollToItem(row, offset) } }
     var titles by memory::titles
     var status by remember { mutableStateOf<String?>(null) }
     val remembered by watchlist.items.collectAsStateWithLifecycle()
@@ -86,11 +95,14 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             status = "Suche nicht erreichbar"
         }
     }
-    var fresh by memory::fresh
-    var popular by memory::popular
     var details by memory::details
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh() } }.let { fresh = it.getOrDefault(fresh.orEmpty()) } }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { TitleSearch().popular() } }.let { popular = it.getOrDefault(popular.orEmpty()) } }
+    LaunchedEffect(tab) {
+        val series = when (tab) { TitlesTab.MOVIES -> false; TitlesTab.SERIES -> true; else -> return@LaunchedEffect }
+        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh(series) } }; memory.fresh += series to now.getOrDefault(memory.fresh[series].orEmpty()) }
+        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch().popular(series) } }; memory.popular += series to now.getOrDefault(memory.popular[series].orEmpty()) }
+    }
+    // Der Abgleich läuft auch, wenn man den Reiter „Serien“ nie öffnet.
+    if (anime != null && tab != TitlesTab.SERIES) AnimeRefresh(anime)
     fun start(service: Service, url: String) = remote.open(service, url, find = { if (service == Service.CRUNCHYROLL && series != null) series.find(it, resume?.ui?.value?.items?.get(service).orEmpty()) else it })
     // Vorab nachschlagen, damit der Tipp danach nicht warten muss.
     LaunchedEffect(titles, details) {
@@ -102,44 +114,59 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     }
     val filmLists = lists?.ui?.collectAsStateWithLifecycle()?.value
     if (lists != null && filmLists?.shown != null) return FilmListPage(lists, filmLists, modifier, { start(it.first, it.second) }, castButton) { details = it }
-    LazyColumn(modifier.testTag("titel"), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
-        // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
-        item("suche") {
-            Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(
+    val alert = anime?.alert()
+    Column(modifier) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
                 text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                trailingIcon = if (text.isEmpty()) null else ({ IconButton({ text = "" }) { Icon(Icons.Default.Close, "Suche leeren") } }),
             )
-                castButton()
+            castButton()
+        }
+        if (text.isBlank()) PrimaryTabRow(tab.ordinal, Modifier.padding(top = 8.dp)) {
+            TitlesTab.entries.forEach { t ->
+                val news = t == TitlesTab.SERIES && alert == true || t == TitlesTab.LISTS && remembered.any { it.arrived }
+                Tab(t == tab, { tab = t }, text = { BadgedBox({ if (news) Badge() }) { Text(t.label) } })
             }
         }
-        status?.let { item("status") { Text(it) } }
-        if (text.isBlank() && resume != null) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
-        if (text.isBlank()) item("vorschlag") { Suggest { details = it } }
-        if (text.isBlank() && remembered.isNotEmpty()) item("merken") {
-            val news = remembered.count { it.arrived }
-            Fold("merken", "Für später (${remembered.size})", if (news > 0) "$news jetzt bei deinen Diensten" else null) {
-                Text("Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
-                remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
-                    key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> start(s, u) } }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("titel"), if (text.isBlank()) places.getValue(tab) else results, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
+            // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
+            if (text.isNotBlank()) {
+                status?.let { item("status") { Text(it) } }
+                items(titles, { "titel" + it.id }) { title ->
+                    TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> start(s, u) }
+                }
+                if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
+            } else when (tab) {
+                TitlesTab.START -> {
+                    if (resume != null) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
+                    item("vorschlag") { Suggest { details = it } }
+                    item("apps") {
+                        Fold("apps", "App am Fernseher öffnen", fixed = true) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Service.entries.forEach { s -> FilledTonalButton({ remote.open(s, null) }) { Text(s.label) } } }
+                        }
+                    }
+                }
+                TitlesTab.MOVIES, TitlesTab.SERIES -> {
+                    val series = tab == TitlesTab.SERIES
+                    item("neu") { Shelf("neu", "Neu bei deinen Diensten", memory.fresh[series]) { details = it } }
+                    item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", memory.popular[series]) { details = it } }
+                    if (series && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
+                }
+                TitlesTab.LISTS -> {
+                    if (lists != null) item("listen") { FilmListSection(lists) }
+                    item("merken") {
+                        Fold("merken", if (remembered.isEmpty()) "Für später" else "Für später (${remembered.size})", start = true) {
+                            Text(if (remembered.isEmpty()) "Tippe bei einem Titel auf das Lesezeichen, dann steht er hier." else "Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
+                            remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
+                                key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> start(s, u) } }
+                            }
+                        }
+                    }
                 }
             }
         }
-        if (text.isBlank() && lists != null) item("listen") { FilmListSection(lists) }
-        if (text.isBlank()) item("neu") { Shelf("neu", "Neu bei deinen Diensten", fresh) { details = it } }
-        if (text.isBlank()) item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", popular) { details = it } }
-        if (text.isBlank()) item("apps") {
-            Fold("apps", "App am Fernseher öffnen") {
-                Service.entries.forEach { s ->
-                    FilledTonalButton({ remote.open(s, null) }, Modifier.fillMaxWidth().height(56.dp)) { Text(s.label) }
-                }
-            }
-        }
-        // Läuft von selbst, deshalb ganz unten.
-        if (text.isBlank() && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
-        items(titles, { "titel" + it.id }) { title ->
-            TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> start(s, u) }
-        }
-        if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
     }
 }
 
