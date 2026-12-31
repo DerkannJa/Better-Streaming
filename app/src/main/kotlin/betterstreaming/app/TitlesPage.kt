@@ -68,7 +68,9 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         val key = Folds.wanted ?: return@LaunchedEffect
         text = ""; memory.details = null; lists?.close()
         tab = when (key) { "anime" -> TitlesTab.SERIES; "merken" -> TitlesTab.LISTS; else -> tab }
-        if (tab == TitlesTab.SERIES) places.getValue(tab).requestScrollToItem(2) else if (tab == TitlesTab.LISTS && lists != null) places.getValue(tab).requestScrollToItem(1)
+        val item = if (tab == TitlesTab.SERIES) 2 else if (tab == TitlesTab.LISTS && lists != null) 1 else 0
+        // Noch einmal, wenn der Abschnitt ganz aufgeklappt ist; vorher reicht der Platz zum Hinscrollen oft nicht.
+        repeat(2) { places.getValue(tab).requestScrollToItem(item); delay(300) }
         Folds.wanted = null
     }
     var titles by memory::titles

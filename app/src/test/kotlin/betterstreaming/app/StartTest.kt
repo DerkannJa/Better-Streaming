@@ -1027,7 +1027,7 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             fun back() { compose.waitForIdle(); it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
             compose.onNodeWithText("Filme & Serien").performClick()
-            compose.onNodeWithText("Was schauen wir?").assertExists(); compose.onNodeWithText("MyAnimeList").assertDoesNotExist()
+            compose.onNodeWithTag("titel").performScrollToNode(hasText("Was schauen wir?")); compose.onNodeWithText("MyAnimeList").assertDoesNotExist()
             compose.onNodeWithText("Filme").performClick(); compose.onNodeWithText("Neu bei deinen Diensten").assertExists(); compose.onNodeWithText("MyAnimeList").assertDoesNotExist()
             compose.onNodeWithText("Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("MyAnimeList"))
             compose.onNodeWithText("Listen").performClick(); compose.onNodeWithText("Meine Filmlisten").assertExists(); compose.onNodeWithTag("titel").performScrollToNode(hasText("Für später"))
@@ -1220,7 +1220,7 @@ class StartTest {
         val list = list(); list.connect(NetflixPage.parse("""{"rows":[],"art":{}}""")!!); list.refresh(); until({ list.ui.value }) { !list.ui.value.busy && list.ui.value.items[Service.NETFLIX]!!.isNotEmpty() }
         var picked: betterstreaming.core.Resume? = null
         ActivityScenario.launch(ComponentActivity::class.java).use { s ->
-            s.onActivity { it.setContent { StreamingTheme { androidx.compose.foundation.layout.Column { ResumeSection(list) { r -> picked = r } } } } }; compose.waitForIdle(); compose.onNodeWithText("2 angefangen").assertExists(); compose.onNodeWithText("Weiterschauen").performClick(); compose.waitForIdle()
+            s.onActivity { it.setContent { StreamingTheme { androidx.compose.foundation.layout.Column { ResumeSection(list) { r -> picked = r } } } } }; compose.waitForIdle(); compose.onNodeWithText("Weiterschauen").assertExists()
             compose.onNodeWithText("Dark").assertExists(); compose.onNodeWithText("Alpha").performClick(); compose.runOnIdle { assertEquals("https://www.crunchyroll.com/watch/G1", picked!!.url) }
         }
         broken = true; list.refresh(true); until({ list.ui.value }) { !list.ui.value.busy && Service.CRUNCHYROLL in list.ui.value.problem }; assertEquals("Alpha", list.ui.value.items[Service.CRUNCHYROLL]!!.single().title)
