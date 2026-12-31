@@ -20,7 +20,7 @@ data class SeenUi(val ids: Set<String> = emptySet(), val netflix: Set<String> = 
 }
 
 /** Welche Filme und Serien schon gesehen sind. */
-class Seen(app: Context) {
+class SeenTitles(app: Context) {
     private val prefs = app.getSharedPreferences("gesehen", Context.MODE_PRIVATE)
     private fun read(key: String) = prefs.getStringSet(key, null).orEmpty().toSet()
     private val live = MutableStateFlow(SeenUi(read("ids"), read("netflix"), read("nicht")))

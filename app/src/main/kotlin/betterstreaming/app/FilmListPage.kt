@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun seenStore(): Seen? = (LocalContext.current.applicationContext as? StreamingApp)?.seen
+internal fun seenStore(): SeenTitles? = (LocalContext.current.applicationContext as? StreamingApp)?.seen
 
 @Composable
 internal fun isSeen(title: Title): Boolean = seenStore()?.ui?.collectAsStateWithLifecycle()?.value?.has(title) == true

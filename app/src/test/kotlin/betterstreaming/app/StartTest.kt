@@ -762,7 +762,7 @@ class StartTest {
             compose.onNodeWithContentDescription("Zurück").performClick(); compose.onNodeWithText("Meine Filmlisten (1)").assertExists()
         }
         assertEquals(listOf("Alpha", "Beta"), FilmLists(app).ui.value.saved.single().titles.map { it.name })
-        assertTrue(Seen(app).has(one)); assertFalse(Seen(app).has(two))
+        assertTrue(SeenTitles(app).has(one)); assertFalse(SeenTitles(app).has(two))
         lists.delete("x"); assertTrue(FilmLists(app).ui.value.saved.isEmpty())
     }
 
