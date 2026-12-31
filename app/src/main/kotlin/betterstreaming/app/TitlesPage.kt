@@ -129,7 +129,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         if (text.isBlank()) PrimaryTabRow(tab.ordinal, Modifier.padding(top = 8.dp)) {
             TitlesTab.entries.forEach { t ->
                 val news = t == TitlesTab.SERIES && alert == true || t == TitlesTab.LISTS && remembered.any { it.arrived }
-                Tab(t == tab, { tab = t }, text = { BadgedBox({ if (news) Badge() }) { Text(t.label) } })
+                Tab(t == tab, { tab = t }, text = { BadgedBox({ if (news) Badge() }) { Text(t.label) } }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("titel"), if (text.isBlank()) places.getValue(tab) else results, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {

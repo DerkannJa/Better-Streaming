@@ -183,7 +183,6 @@ internal fun FilmListPage(lists: FilmLists, ui: FilmListsUi, modifier: Modifier,
                     Text(listOfNotNull(title.year?.toString(), title.details.rating?.let { "IMDb " + "%.1f".format(Locale.GERMANY, it) }).joinToString(", "), style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { title.offers.forEach { (service, url) -> TextButton({ onOpen(service to url) }, contentPadding = PaddingValues(0.dp)) { Text(service.label) } } }
                 }
-                if (!ui.draft) IconButton({ lists.toggle(list.id, title) }) { Icon(Icons.Default.Close, "${title.name} aus der Liste nehmen") }
                 SeenButton(title)
             }
         }
