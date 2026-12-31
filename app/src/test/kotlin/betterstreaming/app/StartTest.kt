@@ -469,6 +469,7 @@ class StartTest {
             // Zugeklappt und bei laufender App erneut angetippt: wieder offen.
             compose.onNodeWithText("Für später (1)").performClick(); compose.onNodeWithText("Titel z").assertDoesNotExist()
             it.onActivity { a -> InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(a, Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)) }
+            compose.waitForIdle(); compose.mainClock.advanceTimeBy(1_000)
             compose.onNodeWithText("Titel z").assertIsDisplayed()
         }
     }
