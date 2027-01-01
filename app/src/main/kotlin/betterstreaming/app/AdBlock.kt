@@ -5,20 +5,29 @@ import android.net.Uri
 import android.util.Log
 import android.webkit.WebResourceResponse
 import betterstreaming.core.AdHosts
+import betterstreaming.core.AdRules
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Werbeblocker für den Web-Tab: sperrt bekannte Werbeadressen, Werbefenster und Weiterleitungen auf fremde Seiten.
- * Die Listen (HaGeZi, Pop-Up Ads und Light) lädt er selbst und hält sie täglich aktuell.
+ * EasyList (mit deutschem Zusatz) blendet dazu Werbeflächen aus, die fest in der Seite stecken.
+ * Alle Listen (auch HaGeZi, Pop-Up Ads und Light) lädt er selbst und hält sie täglich aktuell.
  */
 class AdBlock(app: Context) {
     private val prefs = app.getSharedPreferences("werbung", Context.MODE_PRIVATE)
     private val files = LISTS.map { File(app.filesDir, "werbung-$it.txt") }
     @Volatile internal var hosts = AdHosts(LongArray(0))
+    private val ruleFiles = RULES.keys.map { File(app.filesDir, "werbung-$it.txt") }
+    private val live = MutableStateFlow(AdRules.NONE)
+    /** Ändert sich, sobald die Listen gelesen sind; die erste Seite ist oft schneller da. */
+    val rules: StateFlow<AdRules> = live.asStateFlow()
     @Volatile private var busy = false
     @Volatile private var off = prefs.getStringSet("aus", emptySet()).orEmpty()
 
@@ -28,9 +37,11 @@ class AdBlock(app: Context) {
         busy = true
         thread(isDaemon = true) {
             try {
-                if (hosts.size == 0 && files.any(File::exists)) read()
-                if (System.currentTimeMillis() - prefs.getLong("stand", 0) > 24 * 3_600_000L) {
+                if (hosts.size == 0 && (files + ruleFiles).any(File::exists)) read()
+                if (System.currentTimeMillis() - prefs.getLong("stand", 0) > 24 * 3_600_000L || ruleFiles.any { !it.exists() }) {
                     LISTS.zip(files).forEach { (name, file) -> load("$SOURCE$name-onlydomains.txt", file) }
+                    // Fällt eine aus, gilt ihr letzter Stand weiter.
+                    RULES.values.zip(ruleFiles).forEach { (url, file) -> runCatching { load(url, file) }.onFailure { Log.i("BetterStreaming", "Werbeliste: $it") } }
                     prefs.edit().putLong("stand", System.currentTimeMillis()).apply()
                     read()
                 }
@@ -38,7 +49,10 @@ class AdBlock(app: Context) {
         }
     }
 
-    private fun read() { hosts = AdHosts.read(files.filter(File::exists).map(File::bufferedReader)) }
+    private fun read() {
+        hosts = AdHosts.read(files.filter(File::exists).map(File::bufferedReader))
+        live.value = AdRules.read(ruleFiles.filter(File::exists).map(File::bufferedReader))
+    }
 
     private fun load(url: String, file: File) {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 30_000 }
@@ -59,14 +73,34 @@ class AdBlock(app: Context) {
         prefs.edit().putStringSet("aus", off).apply()
     }
 
-    fun isAd(url: String) = hosts.blocks(Uri.parse(url).host)
+    /** [page]: die Seite, die es lädt. */
+    fun isAd(url: String, page: String = "") = hosts.blocks(Uri.parse(url).host) || live.value.blocks(url, page)
+
+    /** Was [HIDE_ADS] auf der Seite ausblenden soll. */
+    fun css(page: String) = if (active(page)) live.value.css(Uri.parse(page).host.orEmpty()) else ""
 
     companion object {
         private const val SOURCE = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/"
         private val LISTS = listOf("popupads", "light")
+        private val RULES = mapOf("easylist" to "https://easylist.to/easylist/easylist.txt", "easylistgermany" to "https://easylist.to/easylistgermany/easylistgermany.txt")
         fun nothing() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
     }
 }
+
+/** Holt beim Laden die Stilregeln der Seite ab. Ein „adoptedStyleSheet“ verbieten auch strenge Seiten nicht, ein eingefügtes style-Element schon. */
+internal const val HIDE_ADS = """
+(() => {
+  if (top !== self || !window.bsads) return;
+  const port = bsads; let sheet = null;
+  port.onmessage = e => {
+    try {
+      if (!sheet) { sheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }
+      sheet.replaceSync(e.data);
+    } catch (x) {}
+  };
+  port.postMessage('');
+})();
+"""
 
 /** Entscheidet, ob eine Seite auf eine andere wechseln darf. Erlaubt ist, was du sichtbar angetippt hast. */
 internal class Leaving(private val isAd: (String) -> Boolean) {

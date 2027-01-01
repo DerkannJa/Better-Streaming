@@ -44,6 +44,7 @@ import kotlin.reflect.KProperty
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
@@ -253,6 +254,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
     }
     val ads = remember { (context.applicationContext as StreamingApp).ads }
     var blocking by remember { mutableStateOf(true) }
+    val styles = remember { arrayOfNulls<Pair<String, JavaScriptReplyProxy>>(1) }
     val leaving = remember { Leaving(ads::isAd) }
     fun now() = SystemClock.elapsedRealtime()
     // Der angetippte Link wird fast gleichzeitig gemeldet, deshalb zählt erst der Stand kurz danach.
@@ -306,6 +308,10 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                     if (data.optBoolean("tap")) onTap()
                 }
                 WebViewCompat.addDocumentStartJavaScript(this, FIND_VIDEOS, setOf("*"))
+                WebViewCompat.addWebMessageListener(this, "bsads", setOf("*")) { _, _, origin, main, reply ->
+                    if (main) { styles[0] = origin.toString() to reply; val css = ads.css(origin.toString()); if (css.isNotEmpty()) reply.postMessage(css) }
+                }
+                WebViewCompat.addDocumentStartJavaScript(this, HIDE_ADS, setOf("*"))
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, now: Int) { progress = now }
@@ -326,7 +332,7 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
                 // Läuft auf einem anderen Thread; hier fallen auch Streams auf, die die Seite nur als „blob“ zeigt.
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url.toString()
-                    if (!request.isForMainFrame && ads.isAd(url) && ads.active(page)) return AdBlock.nothing()
+                    if (!request.isForMainFrame && ads.active(page) && ads.isAd(url, page)) return AdBlock.nothing()
                     if (WebVideo.matches(url)) view.post { found(url, false) }
                     return null
                 }
@@ -368,6 +374,8 @@ fun WebPage(visible: Boolean, shared: SharedPage?, home: Int, remote: TvRemote, 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) frames.forEach { runCatching { it.postMessage(if (follows) "follow" else "free") } }
     }
     LaunchedEffect(visible) { if (visible) ads.prepare() }
+    // Die Listen waren beim Öffnen der Seite noch nicht gelesen.
+    LaunchedEffect(Unit) { ads.rules.drop(1).collect { styles[0]?.let { (page, reply) -> runCatching { reply.postMessage(ads.css(page)) } } } }
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     LaunchedEffect(shared) { if (shared != null) { opened = false; waiting = shared.takeIf { it.play }; open(shared.url); reading = !shared.play } }
     LaunchedEffect(attempt) {

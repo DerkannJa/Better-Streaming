@@ -374,6 +374,31 @@ class CoreTest {
         assertNull(TvApps({}) { error("nichts davon darf in die Shell") }.youTubeFast("a';reboot'"))
     }
 
+    @Test fun `EasyList sperrt Anzeigen und blendet Werbeflaechen aus`() {
+        val rules = AdRules.read(listOf("""
+            [Adblock Plus 2.0]
+            ! Kommentar
+            ||werbenetz.example^
+            ||zaehler.example^${'$'}third-party
+            ||imdb.com/_json/getads/
+            ||bilder.example/werbung/${'$'}domain=www.imdb.com
+            ||nur.example/skript/${'$'}popup
+            @@||ruhig.example^${'$'}generichide
+            ##.ad-box
+            ##.odd:-abp-has(.x)
+            imdb.com,andere.example##.cornerstone_slot
+            ausnahme.example#@#.ad-box
+            ~drei.example##.zwei
+        """.trimIndent().reader().buffered()))
+        val page = "https://www.imdb.com/title/tt1/"
+        assertTrue(rules.blocks("https://c.werbenetz.example/a.js", page)); assertTrue(rules.blocks("https://c.werbenetz.example/a.js"))
+        assertFalse(rules.blocks("https://werbenetz.example/a.js", "https://www.werbenetz.example/")); assertFalse(rules.blocks("https://zaehler.example/x", "https://zaehler.example/")); assertTrue(rules.blocks("https://zaehler.example/x", page))
+        assertTrue(rules.blocks("https://www.imdb.com/_json/getads/?a=1", page)); assertFalse(rules.blocks("https://www.imdb.com/title/", page))
+        assertTrue(rules.blocks("https://bilder.example/werbung/1.jpg", page)); assertFalse(rules.blocks("https://bilder.example/werbung/1.jpg", "https://a.example/")); assertFalse(rules.blocks("https://bilder.example/film/1.jpg", page)); assertFalse(rules.blocks("https://nur.example/skript/a", page))
+        val css = rules.css("www.imdb.com"); assertTrue(".cornerstone_slot{display:none!important}" in css && ".ad-box{" in css && "AdhesionAdSlot" in css && "-abp-" !in css)
+        assertFalse(".ad-box" in rules.css("ausnahme.example")); assertEquals("", rules.css("ruhig.example")); assertFalse(".zwei" in rules.css("drei.example")); assertTrue(".zwei" in rules.css("www.vier.example"))
+    }
+
     @Test fun `Bestenlisten gehen ohne Schluessel, Unbekanntes nie geraten`() {
         assertEquals(Ranking(100), Ranking.parse("top 100 filme die man gesehen haben muss"))
         assertEquals(Ranking(50, genre = "fnt"), Ranking.parse("die besten Fantasy Filme ever"))
