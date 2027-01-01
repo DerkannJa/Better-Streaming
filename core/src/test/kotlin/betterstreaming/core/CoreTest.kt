@@ -361,7 +361,10 @@ class CoreTest {
             val fake = { "dumpsys() { case \"\$1\" in power) echo '  mWakefulness=$awake';; *) echo '  mResumedActivity: ActivityRecord{1f2 u0 $now/.MainActivity t9}';; esac; }; am() { echo '$start'; }; " }
             val tv = TvApps({}) { c ->
                 calls++
-                ProcessBuilder("sh", "-c", fake() + c).redirectErrorStream(true).start().inputStream.reader().readText().also { if ("Starting" in it) now = "com.amazon.firetv.youtube" }
+                // Das Skript über die Eingabe statt als Argument: unter Windows gehen Anführungszeichen im Argument verloren.
+                val process = ProcessBuilder("sh").redirectErrorStream(true).start()
+                process.outputStream.use { it.write((fake() + c).toByteArray()) }
+                process.inputStream.reader().readText().also { if ("Starting" in it) now = "com.amazon.firetv.youtube" }
             }
             return tv.youTubeFast("dQw4w9WgXcQ", open) to calls
         }
