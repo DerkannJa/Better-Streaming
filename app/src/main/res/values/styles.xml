@@ -1,5 +1,5 @@
 <resources>
-    <color name="ground">#111418</color>
+    <color name="ground">#16131C</color>
     <style name="Theme.Streaming" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
     </style>

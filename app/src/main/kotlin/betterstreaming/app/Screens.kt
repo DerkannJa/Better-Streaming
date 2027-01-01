@@ -24,23 +24,60 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.PlayerState.Status
 import betterstreaming.core.YouTubeLink
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
+// Kinosaal am Abend: dunkles Pflaumen-Schwarz (Saal), warmes Weiß (Leinwand), Gelb nur für Aktionen (Lampe),
+// Samtrot für Gewähltes (Vorhang), Türkis nur für „läuft bei deinen Diensten“.
 private val colors = darkColorScheme(
-    primary = Color(0xFFFFD166), onPrimary = Color(0xFF2A1F00),
-    background = Color(0xFF111418), surface = Color(0xFF111418), surfaceContainer = Color(0xFF1C2127),
-    surfaceContainerLow = Color(0xFF1C2127), surfaceContainerHigh = Color(0xFF262C34), secondaryContainer = Color(0xFF2B323B), onSecondaryContainer = Color(0xFFE8EAED),
+    primary = Color(0xFFFFC857), onPrimary = Color(0xFF2A1F00),
+    secondaryContainer = Color(0xFF7A2438), onSecondaryContainer = Color(0xFFF1EADB),
+    tertiary = Color(0xFF5FD3B0), onTertiary = Color(0xFF00382B),
+    background = Color(0xFF16131C), onBackground = Color(0xFFF1EADB),
+    surface = Color(0xFF16131C), onSurface = Color(0xFFF1EADB), onSurfaceVariant = Color(0xFFA89FB0),
+    surfaceContainerLowest = Color(0xFF100E15), surfaceContainerLow = Color(0xFF211D29), surfaceContainer = Color(0xFF211D29),
+    surfaceContainerHigh = Color(0xFF2B2634), surfaceContainerHighest = Color(0xFF352F40), surfaceVariant = Color(0xFF2B2634),
+    outlineVariant = Color(0xFF3F3949),
 )
 
+/** Eine Familie: Fließtext normal, Titel schmal und kräftig wie ein Filmplakat. */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val body = FontFamily(
+    listOf(400, 500, 600, 700).map { w -> Font(R.font.bricolage, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w), FontVariation.width(100f), FontVariation.Setting("opsz", 14f))) },
+)
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val poster = FontFamily(
+    Font(R.font.bricolage, FontWeight.ExtraBold, variationSettings = FontVariation.Settings(FontVariation.weight(800), FontVariation.width(75f), FontVariation.Setting("opsz", 36f))),
+)
+
+private val type = Typography().let { base ->
+    fun androidx.compose.ui.text.TextStyle.body() = copy(fontFamily = body)
+    fun androidx.compose.ui.text.TextStyle.poster() = copy(fontFamily = poster, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp)
+    base.copy(
+        displayLarge = base.displayLarge.poster(), displayMedium = base.displayMedium.poster(), displaySmall = base.displaySmall.poster(),
+        headlineLarge = base.headlineLarge.poster(), headlineMedium = base.headlineMedium.poster(), headlineSmall = base.headlineSmall.poster(),
+        titleLarge = base.titleLarge.poster(), titleMedium = base.titleMedium.poster(),
+        titleSmall = base.titleSmall.body(), bodyLarge = base.bodyLarge.body(), bodyMedium = base.bodyMedium.body(), bodySmall = base.bodySmall.body(),
+        labelLarge = base.labelLarge.body(), labelMedium = base.labelMedium.body(), labelSmall = base.labelSmall.body(),
+    )
+}
+
+private val shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp), extraLarge = RoundedCornerShape(20.dp))
+
 @Composable
-fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, content = content)
+fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
 
 /** Gleicht den Innenabstand einer Listenzeile aus, damit sie links und rechts mit dem Rest des Menüs abschließt. */
 private fun Modifier.flush() = layout { item, limits ->

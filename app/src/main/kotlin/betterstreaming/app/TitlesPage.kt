@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -204,13 +205,14 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
     var all by rememberSaveable(title.id) { mutableStateOf(false) }
     val browser = LocalUriHandler.current
     val narrow = LocalConfiguration.current.screenWidthDp < 360
-    Quick(title, Modifier.size(if (narrow) 64.dp else 80.dp, if (narrow) 96.dp else 120.dp), null) { AsyncImage(title.poster, null, Modifier.fillMaxSize()) }
+    Quick(title, Modifier.size(if (narrow) 64.dp else 80.dp, if (narrow) 96.dp else 120.dp), null) { AsyncImage(title.poster, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.extraSmall)) }
     Spacer(Modifier.width(16.dp))
     Column(Modifier.weight(1f)) {
-        Text(title.name, style = MaterialTheme.typography.titleMedium)
+        Text(title.name, style = MaterialTheme.typography.titleLarge)
         Facts(title, onImdb)
         if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
-        if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
+        else if (title.offers.isNotEmpty()) Text("Bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
         // Unter dem Text, damit der Titel die ganze Breite hat.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }

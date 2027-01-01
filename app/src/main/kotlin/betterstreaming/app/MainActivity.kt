@@ -371,7 +371,7 @@ private class Pull(context: Context) : SwipeRefreshLayout(context) {
 
     init {
         setColorSchemeColors(0xFFFFD166.toInt())
-        setProgressBackgroundColorSchemeColor(0xFF262C34.toInt())
+        setProgressBackgroundColorSchemeColor(0xFF2B2634.toInt())
     }
 
     override fun canChildScrollUp() = !allowed || super.canChildScrollUp()
