@@ -39,7 +39,7 @@ internal fun MoreControls(ui: RemoteUi, remote: TvRemote) {
         val sleep = ui.sleep
         val label = if (sleep == null) "Einschlaftimer" else if (sleep.at == null) "Stoppt nach dem Video" else "Stoppt in ${(sleep.at - SystemClock.elapsedRealtime()) / 60_000 + 1} Min."
         Choice(label, listOf(15, 30, 45, 60, 90).map { m -> "$m Minuten" to { remote.sleepIn(m) } } + ("Nach diesem Video" to { remote.sleepAfterVideo() }) + if (sleep != null) listOf("Timer aus" to { remote.stayAwake() }) else emptyList())
-        FilterChip(ui.skipSponsors, { remote.skipSponsors(!ui.skipSponsors) }, { Text("Sponsoren überspringen") })
+        Pick(ui.skipSponsors, "Sponsoren überspringen") { remote.skipSponsors(!ui.skipSponsors) }
         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> AssistChip(open, { Text("Fernbedienung") }) }
     }
     if (queue) QueueSheet(ui, remote) { queue = false }
@@ -101,7 +101,7 @@ internal fun FireRemote(tvs: List<Tv>, onKey: (Tv, FireKeys.() -> Unit) -> Unit,
     fun tap(key: Key) = onKey(tv) { press(key) }
     fun hold(key: Key, on: Boolean) = onHold(tv, key, on)
     Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-        if (tvs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tvs.forEach { FilterChip(it == tv, { chosen = it }, { Text(it.title) }) } }
+        if (tvs.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tvs.forEach { t -> Pick(t == tv, t.title) { chosen = t } } }
         else Text(tv.title, style = MaterialTheme.typography.titleLarge)
         Keys { K(Icons.Default.PowerSettingsNew, "Ein oder aus") { onKey(tv) { power() } }; K(Icons.Default.KeyboardArrowUp, "Hoch", { hold(Key.UP, it) }) { tap(Key.UP) }; K(Icons.Default.Menu, "Menü") { tap(Key.MENU) } }
         Keys { K(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Links", { hold(Key.LEFT, it) }) { tap(Key.LEFT) }; K(null, "OK") { tap(Key.OK) }; K(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Rechts", { hold(Key.RIGHT, it) }) { tap(Key.RIGHT) } }

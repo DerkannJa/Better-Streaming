@@ -44,7 +44,7 @@ internal fun compare(old: Remembered, now: Title, today: LocalDate): List<News> 
 }
 
 /** „Für später“: beobachtet, ob ein Titel bei einem eigenen Dienst auftaucht. Liegt nur auf diesem Handy. */
-class Watchlist(private val app: Context, private val lookup: (List<String>) -> List<Title> = TitleSearch()::lookup) {
+class Watchlist(private val app: Context, private val lookup: (List<String>) -> List<Title> = TitleSearch { hiddenServices(app) }::lookup) {
     private val prefs = app.getSharedPreferences("merkliste", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(load())
     val items: StateFlow<List<Remembered>> = state.asStateFlow()

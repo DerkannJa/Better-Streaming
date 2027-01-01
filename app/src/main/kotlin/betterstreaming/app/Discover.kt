@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,8 +39,8 @@ internal fun parseEuro(text: String): Double? = text.replace("€", "").trim().r
 
 internal fun facts(title: Title): String = listOfNotNull(
     if (title.series) "Serie" else "Film", title.year?.toString(),
-    title.details.minutes?.let { if (title.series) "$it Min. je Folge" else if (it >= 60) "${it / 60} Std. ${it % 60} Min." else "$it Min." },
-    title.details.age?.let { "ab $it" },
+    title.details.minutes?.let { if (title.series) "$it\u00a0Min. je Folge" else if (it >= 60) "${it / 60}\u00a0Std. ${it % 60}\u00a0Min." else "$it\u00a0Min." },
+    title.details.age?.let { "ab\u00a0$it" },
 ).joinToString(", ")
 
 /** Eckdaten, darunter in eigener Zeile der IMDb-Wert: gelb, fett und führt zur Seite des Titels. */
@@ -56,24 +58,42 @@ internal fun Facts(title: Title, onImdb: (String) -> Unit) {
 }
 
 @Composable
-internal fun Shelf(key: String, label: String, titles: List<Title>?, onPick: (Title) -> Unit) {
+internal fun Shelf(key: String, label: String, titles: List<Title>?, onRetry: (() -> Unit)? = null, onPick: (Title) -> Unit) {
     Fold(key, label, fixed = true) {
         // Steht von Anfang an da, damit beim Laden nichts verrutscht.
-        if (titles.isNullOrEmpty()) Text(if (titles == null) "Wird geladen" else "Gerade nicht erreichbar")
+        if (titles.isNullOrEmpty()) {
+            Text(if (titles == null) "Wird geladen" else "Gerade nicht erreichbar")
+            if (titles != null && onRetry != null) LinkButton("Noch einmal", onRetry)
+        }
         else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
     }
 }
 
 @Composable
-private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = Column(modifier.clickable(role = Role.Button) { onPick(title) }) {
-    Box {
-        AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3))
-        if (isSeen(title)) SeenBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = Quick(title, modifier, { onPick(title) }) {
+    Column(Modifier.fillMaxWidth()) {
+        Box {
+            AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3))
+            if (isSeen(title)) SeenBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+        }
+        Text(title.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
-    Text(title.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
 }
 
 /** „Was schauen wir?“: Länge und Stimmung wählen, drei Vorschläge aus den eigenen Diensten bekommen. */
+/** Textknopf, dessen Schrift mit dem Text darüber abschließt. Ohne seitlichen Abstand schnitte die runde Form große Schrift an. */
+@Composable
+internal fun LinkButton(label: String, onClick: () -> Unit) = TextButton(onClick, Modifier.offset(x = (-12).dp), shape = MaterialTheme.shapes.small, contentPadding = PaddingValues(12.dp, 8.dp)) { Text(label) }
+
+/** Auswahlchip in Gelb mit Haken, damit die gewählte Option auch auf der Karte deutlich ist. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Pick(on: Boolean, label: String, onClick: () -> Unit) = FilterChip(
+    on, onClick, { Text(label) },
+    leadingIcon = if (on) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
+    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary, selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary),
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::suggestions, onPick: (Title) -> Unit) {
@@ -101,10 +121,10 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
         }
     }
     Fold("vorschlag", "Was schauen wir?", fixed = true) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Length.entries.forEach { FilterChip(it == length, { length = it }, { Text(it.label) }) } }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Mood.entries.forEach { FilterChip(it == mood, { mood = it }, { Text(it.label) }) } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Length.entries.forEach { e -> Pick(e == length, e.label) { length = e } } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Mood.entries.forEach { m -> Pick(m == mood, m.label) { mood = m } } }
         Button(::pick, Modifier.fillMaxWidth().height(56.dp), enabled = status != "Sucht") { Text(if (three.isEmpty()) "Drei Vorschläge" else "Drei andere") }
-        status?.let { Text(it) }
+        status?.let { Text(it); if (it == "Gerade nicht erreichbar") LinkButton("Noch einmal") { pick() } }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             three.forEach { Poster(it, Modifier.weight(1f), onPick) }
             repeat(if (three.isEmpty()) 0 else 3 - three.size) { Spacer(Modifier.weight(1f)) }

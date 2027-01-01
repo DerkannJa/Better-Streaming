@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import androidx.compose.ui.test.onFirst
 import okio.buffer
 import android.content.Context
 import android.content.Intent
@@ -901,6 +902,22 @@ class StartTest {
         sync.disconnect(); list.disconnect(); mal.server.close()
     }
 
+    @Test fun `Crunchyroll vor MyAnimeList verbunden traegt danach trotzdem ein`() {
+        val mal = FakeMal(); val list = AnimeList(app) { betterstreaming.core.MyAnimeList(it, mal.url, mal.url) }
+        list.disconnect(); app.getSharedPreferences("crunchyroll", Context.MODE_PRIVATE).edit().clear().commit()
+        val row = org.json.JSONObject().put("season", "GA").put("series", "Alpha").put("title", "Alpha").put("number", 1).put("episode", 9).put("played", "2026-12-01").put("watched", true)
+        val history = CrunchyHistory("P", org.json.JSONArray(listOf(row)), mapOf("GA" to 1)); var asked = 0
+        val sync = CrunchySync(app, list) { _, _ -> asked++; history }
+        // Nur für „Weiterschauen“ angemeldet: nichts wird gelesen oder als erledigt gemerkt.
+        sync.connect(history); assertTrue(sync.sync()); assertTrue(sync.ui.value.connected); assertEquals(0, asked); assertEquals(0L, sync.ui.value.last)
+        list.begin("0123456789abcdef"); list.finish("betterstreaming://mal?code=C"); until({ list.ui.value }) { list.ui.value.connected }
+        sync.refresh(); until({ sync.ui.value }) { sync.ui.value.plan.isNotEmpty() && !sync.ui.value.busy }
+        assertEquals(listOf(9), sync.ui.value.plan.map { it.episode }); assertTrue(mal.sent.isEmpty())
+        sync.agree(); until({ mal.counts }) { mal.counts.isNotEmpty() }
+        assertEquals(listOf("1 num_watched_episodes=9&status=watching"), mal.counts.toList())
+        until({ sync.ui.value }) { !sync.ui.value.busy }; sync.disconnect(); list.disconnect(); mal.server.close()
+    }
+
     @Test fun `Antwort der Crunchyroll-Seite`() {
         assertNull(CrunchyPage.parse("{}")); assertTrue(runCatching { CrunchyPage.parse("""{"error":"Antwort 401"}""") }.isFailure)
         val h = CrunchyPage.parse("""{"profile":"P","rows":[{"season":"G1","series":"Alpha","episode":3}],"starts":{"G1":1,"a/b":2}}""")!!
@@ -1042,7 +1059,7 @@ class StartTest {
             compose.onNodeWithText("Listen").performClick(); compose.onNodeWithText("Meine Filmlisten").assertExists(); compose.onNodeWithTag("titel").performScrollToNode(hasText("Für später"))
             compose.onNodeWithText("Einstellungen").assertDoesNotExist()
             compose.onNodeWithContentDescription("Einstellungen").performClick()
-            for (name in listOf("Netflix", "Crunchyroll", "Claude", "Verwalten")) compose.onNodeWithText(name).assertExists()
+            for (name in listOf("Netflix", "Crunchyroll", "Claude", "Verwalten")) compose.onAllNodesWithText(name).onFirst().assertExists()
             back(); compose.onNodeWithContentDescription("Einstellungen schließen").assertDoesNotExist(); compose.onNodeWithText("Meine Filmlisten").assertExists()
         }
     }

@@ -259,27 +259,38 @@ internal open class NetflixClient : WebViewClient() {
 }
 
 @Composable
-internal fun ResumeSection(list: ResumeList, onPick: (Resume) -> Unit) {
+internal fun ResumeSection(list: ResumeList, compact: Boolean = false, onPick: (Resume) -> Unit) {
     val ui by list.ui.collectAsStateWithLifecycle()
     var login by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { list.refresh() }
-    Stay(login)
+    var crunchyLogin by remember { mutableStateOf(false) }
+    val app = LocalContext.current.applicationContext
+    val hidden by (app as StreamingApp).services.hidden.collectAsStateWithLifecycle()
+    Stay(login || crunchyLogin)
     if (login) NetflixLogin({ list.connect(it); login = false }) { login = false }
+    if (crunchyLogin) CrunchyLogin(false, { crunchyLogin = false; (app as? StreamingApp)?.crunchy?.connect(it); list.refresh(true) }) { crunchyLogin = false }
+    if (compact) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (Service.NETFLIX !in ui.linked) FilledTonalButton({ login = true }) { Text("Netflix verbinden") }
+            if (Service.CRUNCHYROLL !in ui.linked) FilledTonalButton({ crunchyLogin = true }) { Text("Crunchyroll verbinden") }
+        }
+        return
+    }
     Fold("weiter", "Weiterschauen", fixed = true) {
-        for (service in listOf(Service.CRUNCHYROLL, Service.NETFLIX)) {
+        for (service in listOf(Service.CRUNCHYROLL, Service.NETFLIX).filter { it !in hidden }) {
             Text(service.label, style = MaterialTheme.typography.titleSmall)
             val items = ui.items[service].orEmpty()
             if (items.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(items, { it.url }) { ResumeCard(it, onPick) } }
             when {
                 service !in ui.linked && service == Service.NETFLIX -> FilledTonalButton({ login = true }) { Text("Bei Netflix anmelden") }
-                service !in ui.linked -> Text("Kommt, sobald du Crunchyroll in den Einstellungen verbunden hast.", style = MaterialTheme.typography.bodySmall)
+                service !in ui.linked -> FilledTonalButton({ crunchyLogin = true }) { Text("Bei Crunchyroll anmelden") }
                 service in ui.signIn && service == Service.NETFLIX -> FilledTonalButton({ login = true }) { Text("Neu bei Netflix anmelden") }
-                service in ui.signIn -> Text("Die Anmeldung ist abgelaufen, bitte in den Einstellungen neu anmelden.", style = MaterialTheme.typography.bodySmall)
+                service in ui.signIn -> FilledTonalButton({ crunchyLogin = true }) { Text("Neu bei Crunchyroll anmelden") }
                 service in ui.problem -> Text(ui.problem.getValue(service), style = MaterialTheme.typography.bodySmall)
                 items.isEmpty() -> Text(if (ui.busy) "Wird geladen" else "Nichts angefangen", style = MaterialTheme.typography.bodySmall)
             }
         }
-        TextButton({ list.refresh(true) }, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text(if (ui.busy) "Wird geladen" else "Aktualisieren") }
+        if (ui.linked.isNotEmpty()) TextButton({ list.refresh(true) }, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text(if (ui.busy) "Wird geladen" else "Aktualisieren") }
     }
 }
 

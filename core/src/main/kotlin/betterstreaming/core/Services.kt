@@ -71,10 +71,10 @@ enum class Mood(val label: String, internal val genres: List<String>) {
 }
 
 /** [maxMinutes] gilt nur für Filme. */
-enum class Length(val label: String, internal val maxMinutes: Int?) { SHORT("Bis 95 Min.", 95), MEDIUM("Bis 2 Std.", 125), ANY("Film, egal", null), SERIES("Serie", null) }
+enum class Length(val label: String, internal val maxMinutes: Int?) { SHORT("Bis 95 Min.", 95), MEDIUM("Bis 2 Std.", 125), ANY("Film, jede Länge", null), SERIES("Serie", null) }
 
 /** Sucht Filme und Serien über alle Dienste. Inoffizielle JustWatch-Schnittstelle. */
-class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/graphql") {
+class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/graphql", private val hidden: () -> Set<Service> = { emptySet() }) {
     fun search(text: String): List<Title> = parse(ask(SEARCH, JSONObject().put("s", text)))
 
     /** Aktueller Stand gemerkter Titel. Was nicht sicher beantwortet wurde, fehlt im Ergebnis. */
@@ -137,7 +137,8 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         return found
     }
 
-    private fun own() = JSONObject().put("packages", JSONArray(OWN)).put("monetizationTypes", JSONArray(INCLUDED))
+    /** Abgewählte Dienste zählen wie fremde: Sie werden nicht angefragt und ihre Angebote stehen bei „Alle Anbieter“. */
+    private fun own() = JSONObject().put("packages", JSONArray(OWN.filter { OWNER[it] !in hidden() })).put("monetizationTypes", JSONArray(INCLUDED))
 
     private fun ask(query: String, variables: JSONObject): String {
         val body = JSONObject().put("query", query).put("variables", variables).toString()
@@ -172,7 +173,7 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         val list = node.optJSONArray("offers") ?: return null
         val offers = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.optString("standardWebURL").startsWith("https://") }
         fun own(offer: JSONObject) = offer.getJSONObject("package").getString("technicalName")
-            .takeIf { offer.optString("monetizationType") in INCLUDED }?.let { name -> Service.entries.firstOrNull { name in it.catalog } }
+            .takeIf { offer.optString("monetizationType") in INCLUDED }?.let { name -> Service.entries.firstOrNull { name in it.catalog } }?.takeIf { it !in hidden() }
         val elsewhere = offers.filter { own(it) == null }.mapNotNull(::elsewhere)
             .sortedWith(compareBy<Elsewhere> { it.kind }.thenBy { it.price ?: Double.MAX_VALUE }.thenBy { it.provider })
             .distinctBy { it.kind to it.provider }
@@ -240,6 +241,8 @@ class TitleSearch(private val endpoint: String = "https://apis.justwatch.com/gra
         val INCLUDED = setOf("FLATRATE", "FREE", "ADS")
         /** Kurznamen der eigenen Dienste, passend zu [Service.catalog]. */
         val OWN = listOf("cru", "nfx", "nfa", "dnp", "twc", "etv", "mag")
+        /** Zu welchem Dienst die Kurznamen gehören. */
+        val OWNER = mapOf("cru" to Service.CRUNCHYROLL, "nfx" to Service.NETFLIX, "nfa" to Service.NETFLIX, "dnp" to Service.DISNEY, "twc" to Service.TWITCH, "etv" to Service.MAGENTA, "mag" to Service.MAGENTA)
         val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
         private val IMDB = Regex("tt[0-9]{5,12}")
         const val FIELDS = " fragment F on MovieOrShow{id objectType content(country:DE,language:\"de\"){title originalReleaseYear posterUrl runtime ageCertification shortDescription genres{translation(language:\"de\")} scoring{imdbScore} externalIds{imdbId}} " +

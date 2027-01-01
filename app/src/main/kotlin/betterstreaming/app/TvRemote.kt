@@ -31,6 +31,8 @@ class StreamingApp : Application() {
         private set
     val watchlist by lazy { Watchlist(this) }
     val seen by lazy { SeenTitles(this) }
+    val services by lazy { MyServices(this) }
+    val progress by lazy { Progress(this) }
     val lists by lazy { FilmLists(this) }
     val webCast by lazy { WebCast(this, remote) }
     val anime by lazy { AnimeList(this) }

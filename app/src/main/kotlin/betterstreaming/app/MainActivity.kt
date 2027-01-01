@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import androidx.compose.ui.unit.Density
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -21,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.YOUTUBE
         if (savedInstanceState == null) openList(intent)
         setContent { StreamingTheme { Main(remote, page, pick, { pick = it }, keys, { keys = it }, shared, { shared = SharedPage(it, System.nanoTime(), play = false); page = Page.WEB }, start, { start = null }, visit, { visit = it }) { page = it } } }
@@ -219,13 +222,18 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val phonePlays = ui.withPhone && ui.player.videoId != null
     val local = webUi.local
     val fullscreen = (phonePlays || local != null) && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Ab Tablet-Größe steht die Navigation als Seitenleiste links (Geräteregeln: 760 x 560).
+    val wide = LocalConfiguration.current.screenWidthDp >= 760 && LocalConfiguration.current.screenHeightDp >= 560
+    // Wenig Platz oder große Schrift: Symbol über dem Text.
+    val stacked = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f
+    fun tap(p: Page) { val covered = settings; settings = false; if (p == Page.YOUTUBE && page == p) small = true; if (p == Page.WEB && page == p && !covered) webHome++ else onPage(p) }
     // Das kleine Video liegt über den Menüs, das große darunter.
     val sheets = remember { Sheets() }
     var area by remember { mutableStateOf(PaddingValues()) }
     var tubeHeight by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val floor = sheets.top?.let { it - with(density) { (area.calculateTopPadding() + 8.dp).toPx() } }
-    CompositionLocalProvider(LocalSheets provides sheets) { Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }) { Box(Modifier.fillMaxSize()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
@@ -235,9 +243,9 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 Player(ui, remote)
                 if (local == null) WebPlayer(webUi, app.webCast)
                 if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle, app.fire::hold) { onKeys(true) } }
-                ShortNavigationBar {
+                if (!wide) ShortNavigationBar {
                     Page.entries.forEach { p ->
-                        ShortNavigationBarItem(page == p, { val covered = settings; settings = false; if (p == Page.YOUTUBE && page == p) small = true; if (p == Page.WEB && page == p && !covered) webHome++ else onPage(p) }, { Icon(p.icon, null) }, { Text(p.label) }, iconPosition = NavigationItemIconPosition.Start)
+                        ShortNavigationBarItem(page == p, { tap(p) }, { Icon(p.icon, null) }, { NavLabel(p.label) }, iconPosition = if (stacked) NavigationItemIconPosition.Top else NavigationItemIconPosition.Start)
                     }
                 }
             }
@@ -258,14 +266,14 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 var webUsed by remember { mutableStateOf(false) }
                 if (page == Page.WEB) webUsed = true
                 if (webUsed) WebPage(page == Page.WEB && !fullscreen, shared, webHome, remote, app.webCast, Modifier.fillMaxSize(), { onPicking(true) }, ::back) { waiting = it }
-                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.fillMaxSize(), app.anime, app.resume, app.series, { onVisit(SharedPage(HOME + "results?search_query=" + Uri.encode("${it.name} ${it.year ?: ""} Trailer deutsch"), System.nanoTime())); onPage(Page.YOUTUBE) }, titles, app.lists, onRead) {
+                if (page == Page.TITLES && !fullscreen) kept.SaveableStateProvider("titel") { TitlesPage(remote, app.watchlist, Modifier.align(Alignment.TopCenter).widthIn(max = 1240.dp).fillMaxSize(), app.anime, app.resume, app.series, { onVisit(SharedPage(HOME + "results?search_query=" + Uri.encode("${it.name} ${it.year ?: ""} Trailer deutsch"), System.nanoTime())); onPage(Page.YOUTUBE) }, titles, app.lists, onRead) {
                     Row {
                         if (ui.fireTvs.isNotEmpty()) RemoteButton(ui, remote) { open -> IconButton(open) { Icon(Icons.Default.SettingsRemote, "Fernbedienung") } }
                         CastButton(ui) { onPicking(true) }
                         IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Einstellungen") }
                     }
                 } }
-                if (settings && !fullscreen) SettingsPage(app, Modifier.fillMaxSize(), { onPicking(true) }) { settings = false }
+                if (settings && !fullscreen) SettingsPage(app, Modifier.align(Alignment.TopCenter).widthIn(max = 1240.dp).fillMaxSize(), { onPicking(true) }) { settings = false }
             }
         }
     }
@@ -280,7 +288,24 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     if (!picking && link != null && ui.askFirst(link)) {
         PlayChoice(ui.names, onPick = { remote.play(link, it); waiting = null }, onClose = { waiting = null })
     }
-    } }
+    } } }
+}
+
+/** Seitenleiste ab Tablet-Größe; auf dem Handy bleibt die Leiste unten. [content] behält seinen Platz, sonst lüden Seiten und Videos beim Wechsel neu. */
+@Composable
+private fun SideNav(on: Boolean, page: Page, onPick: (Page) -> Unit, content: @Composable () -> Unit) = Row(Modifier.fillMaxSize()) {
+    if (on) PermanentDrawerSheet(Modifier.width(232.dp), drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Spacer(Modifier.height(12.dp))
+        Page.entries.forEach { p -> NavigationDrawerItem({ Text(p.label) }, page == p, { onPick(p) }, Modifier.padding(NavigationDrawerItemDefaults.ItemPadding), { Icon(p.icon, null) }) }
+    }
+    Box(Modifier.weight(1f)) { content() }
+}
+
+/** Beschriftung der Leiste unten. Wächst wie bei Android selbst nur begrenzt mit, sonst passen drei Ziele nicht nebeneinander. */
+@Composable
+private fun NavLabel(text: String) {
+    val now = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(now.density, now.fontScale.coerceAtMost(1.3f))) { Text(text, textAlign = TextAlign.Center, maxLines = 2) }
 }
 
 /** Zwei Freigaben, je einmal: Updates installieren und darüber Bescheid geben. */
@@ -361,6 +386,7 @@ private fun YouTubePage(visible: Boolean, visit: SharedPage?, ui: RemoteUi, modi
     val send by rememberUpdatedState(onVideo)
     val seeAccount by rememberUpdatedState(onAccount)
     var canGoBack by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val pull = remember { Pull(context) }
     val web = remember {
@@ -397,11 +423,12 @@ private fun YouTubePage(visible: Boolean, visit: SharedPage?, ui: RemoteUi, modi
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     pull.allowed = true
+                    offline = false
                     bare(!pageScripts)
                 }
 
                 // Ohne geladene Seite gibt es keine Kopfzeile.
-                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) bare(true) }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) { bare(true); offline = true } }
 
                 override fun onPageCommitVisible(view: WebView, url: String) { pull.isRefreshing = false }
                 override fun onPageFinished(view: WebView, url: String) { pull.isRefreshing = false }
@@ -427,5 +454,13 @@ private fun YouTubePage(visible: Boolean, visit: SharedPage?, ui: RemoteUi, modi
     LaunchedEffect(casting) { web.evaluateJavascript(casting, null) }
     LaunchedEffect(visit) { if (visit != null) web.loadUrl(visit.url) }
     BackHandler(visible && canGoBack) { web.goBack() }
-    AndroidView({ pull }, modifier, update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
+    Box(modifier) {
+        AndroidView({ pull }, Modifier.fillMaxSize(), update = { it.visibility = if (visible) View.VISIBLE else View.GONE })
+        if (visible && offline) Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                Text("YouTube ist gerade nicht erreichbar.", textAlign = TextAlign.Center)
+                Button({ offline = false; web.loadUrl(HOME) }, Modifier.height(48.dp)) { Text("Noch einmal laden") }
+            }
+        }
+    }
 }

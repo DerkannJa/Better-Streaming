@@ -1,5 +1,8 @@
 package betterstreaming.app
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import betterstreaming.core.Elsewhere
@@ -73,6 +77,9 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         repeat(2) { places.getValue(tab).requestScrollToItem(item); delay(300) }
         Folds.wanted = null
     }
+    val store = LocalContext.current.applicationContext as StreamingApp
+    val hidden by store.services.hidden.collectAsStateWithLifecycle()
+    val linked = resume?.ui?.collectAsStateWithLifecycle()?.value?.linked?.isNotEmpty() == true
     var titles by memory::titles
     var status by remember { mutableStateOf<String?>(null) }
     val remembered by watchlist.items.collectAsStateWithLifecycle()
@@ -80,14 +87,15 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         // Preise und Verfügbarkeit frisch holen; ohne Netz bleibt der letzte Stand stehen.
         withContext(Dispatchers.IO) { runCatching { watchlist.check() } }
     }
-    LaunchedEffect(text) {
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(text, retry) {
         val query = text.trim()
         if (query == memory.query && titles.isNotEmpty()) return@LaunchedEffect // Zurück von einer anderen Seite.
         if (query.length < 2) { memory.query = ""; titles = emptyList(); status = null; return@LaunchedEffect }
         delay(400)
         status = "Suche läuft"
         try {
-            titles = withContext(Dispatchers.IO) { TitleSearch().search(query) }
+            titles = withContext(Dispatchers.IO) { TitleSearch { hiddenServices(store) }.search(query) }
             memory.query = query
             status = if (titles.isEmpty()) "Nichts gefunden" else null
         } catch (e: CancellationException) {
@@ -98,10 +106,11 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         }
     }
     var details by memory::details
-    LaunchedEffect(tab) {
-        val series = when (tab) { TitlesTab.MOVIES -> false; TitlesTab.SERIES -> true; else -> return@LaunchedEffect }
-        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch().fresh(series) } }; memory.fresh += series to now.getOrDefault(memory.fresh[series].orEmpty()) }
-        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch().popular(series) } }; memory.popular += series to now.getOrDefault(memory.popular[series].orEmpty()) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tab, reload) {
+        val series = when (tab) { TitlesTab.MOVIES, TitlesTab.START -> false; TitlesTab.SERIES -> true; else -> return@LaunchedEffect }
+        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch { hiddenServices(store) }.fresh(series) } }; memory.fresh += series to now.getOrDefault(memory.fresh[series].orEmpty()) }
+        launch { val now = withContext(Dispatchers.IO) { runCatching { TitleSearch { hiddenServices(store) }.popular(series) } }; memory.popular += series to now.getOrDefault(memory.popular[series].orEmpty()) }
     }
     // Der Abgleich läuft auch, wenn man den Reiter „Serien“ nie öffnet.
     if (anime != null && tab != TitlesTab.SERIES) AnimeRefresh(anime)
@@ -117,43 +126,59 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     val filmLists = lists?.ui?.collectAsStateWithLifecycle()?.value
     if (lists != null && filmLists?.shown != null) return FilmListPage(lists, filmLists, modifier, { start(it.first, it.second) }, castButton) { details = it }
     val alert = anime?.alert()
+    val screen = LocalConfiguration.current
+    // Handy quer: Reiter neben der Suche, sonst bleibt für die Titel kaum Höhe.
+    val flat = screen.screenHeightDp < 480 && screen.screenWidthDp >= 600
+    val tabs = @Composable { place: Modifier ->
+        val entries = @Composable {
+            TitlesTab.entries.forEach { t ->
+                val news = t == TitlesTab.SERIES && alert == true || t == TitlesTab.LISTS && remembered.any { it.arrived }
+                Tab(t == tab, { tab = t }, text = { BadgedBox({ if (news) Badge() }) { Text(t.label, maxLines = 1, softWrap = false) } }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        // Große Schrift passt nicht in vier gleiche Teile, dann lässt sich die Reihe schieben.
+        if (LocalDensity.current.fontScale > 1.3f) PrimaryScrollableTabRow(tab.ordinal, place, edgePadding = 0.dp, tabs = entries) else PrimaryTabRow(tab.ordinal, place, tabs = entries)
+    }
     Column(modifier) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie") },
+                text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 trailingIcon = if (text.isEmpty()) null else ({ IconButton({ text = "" }) { Icon(Icons.Default.Close, "Suche leeren") } }),
             )
+            if (flat && text.isBlank()) tabs(Modifier.padding(start = 8.dp).width(360.dp))
             castButton()
         }
-        if (text.isBlank()) PrimaryTabRow(tab.ordinal, Modifier.padding(top = 8.dp)) {
-            TitlesTab.entries.forEach { t ->
-                val news = t == TitlesTab.SERIES && alert == true || t == TitlesTab.LISTS && remembered.any { it.arrived }
-                Tab(t == tab, { tab = t }, text = { BadgedBox({ if (news) Badge() }) { Text(t.label) } }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        if (!flat && text.isBlank()) tabs(Modifier.padding(top = 8.dp))
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("titel"), if (text.isBlank()) places.getValue(tab) else results, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(if (text.isBlank()) 8.dp else 16.dp)) {
             // Feste Schlüssel: Nachgeladenes darüber darf keinem Abschnitt den Zustand nehmen, etwa ein offenes Anmeldefenster.
             if (text.isNotBlank()) {
-                status?.let { item("status") { Text(it) } }
-                items(titles, { "titel" + it.id }) { title ->
+                status?.let { item("status") {
+                    Text(it)
+                    if (it == "Nichts gefunden") Text("Probier den deutschen oder den englischen Titel.", style = MaterialTheme.typography.bodySmall)
+                    if (it == "Suche nicht erreichbar") LinkButton("Noch einmal") { retry++ }
+                } }
+                items(titles.map { it.without(hidden) }, { "titel" + it.id }) { title ->
                     TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> start(s, u) }
                 }
                 if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
             } else when (tab) {
                 TitlesTab.START -> {
-                    if (resume != null) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
-                    item("vorschlag") { Suggest { details = it } }
+                    // Ohne Anmeldung kommen zuerst die Vorschläge; die Anmeldungen bleiben knapp darunter.
+                    if (resume != null && linked) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
+                    item("vorschlag") { Suggest(find = { m, l -> TitleSearch { hiddenServices(store) }.suggestions(m, l) }) { details = it } }
+                    if (resume != null && !linked) item("anmelden") { ResumeSection(resume, compact = true) {} }
+                    item("neu") { Shelf("neu", "Neu bei deinen Diensten", memory.fresh[false].mine(hidden), onRetry = { memory.fresh -= false; reload++ }) { details = it } }
                     item("apps") {
                         Fold("apps", "App am Fernseher öffnen", fixed = true) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Service.entries.forEach { s -> FilledTonalButton({ remote.open(s, null) }) { Text(s.label) } } }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Service.entries.filter { it !in hidden }.forEach { s -> FilledTonalButton({ remote.open(s, null) }) { Text(s.label) } } }
                         }
                     }
                 }
                 TitlesTab.MOVIES, TitlesTab.SERIES -> {
                     val series = tab == TitlesTab.SERIES
-                    item("neu") { Shelf("neu", "Neu bei deinen Diensten", memory.fresh[series]) { details = it } }
-                    item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", memory.popular[series]) { details = it } }
+                    item("neu") { Shelf("neu", "Neu bei deinen Diensten", memory.fresh[series].mine(hidden), onRetry = { memory.fresh -= series; reload++ }) { details = it } }
+                    item("beliebt") { Shelf("beliebt", "Beliebt bei deinen Diensten", memory.popular[series].mine(hidden), onRetry = { memory.popular -= series; reload++ }) { details = it } }
                     if (series && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
                 }
                 TitlesTab.LISTS -> {
@@ -178,40 +203,41 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
     var asking by remember { mutableStateOf(false) }
     var all by rememberSaveable(title.id) { mutableStateOf(false) }
     val browser = LocalUriHandler.current
-    AsyncImage(title.poster, null, Modifier.size(80.dp, 120.dp))
+    val narrow = LocalConfiguration.current.screenWidthDp < 360
+    Quick(title, Modifier.size(if (narrow) 64.dp else 80.dp, if (narrow) 96.dp else 120.dp), null) { AsyncImage(title.poster, null, Modifier.fillMaxSize()) }
     Spacer(Modifier.width(16.dp))
     Column(Modifier.weight(1f)) {
-        Row {
-            Column(Modifier.weight(1f)) {
-                Text(title.name, style = MaterialTheme.typography.titleMedium)
-                Facts(title, onImdb)
-                if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
-            }
-            SeenButton(title)
-            IconToggleButton(remembered, { onRemember() }) {
-                Icon(
-                    if (remembered) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    if (remembered) "${title.name} nicht mehr merken" else "${title.name} für später merken",
-                )
-            }
-        }
+        Text(title.name, style = MaterialTheme.typography.titleMedium)
+        Facts(title, onImdb)
+        if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
         if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        // Unter dem Text, damit der Titel die ganze Breite hat.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }
+            Row(if (title.offers.isEmpty()) Modifier.offset(x = (-12).dp) else Modifier) {
+                SeenButton(title)
+                IconToggleButton(remembered, { onRemember() }) {
+                    Icon(
+                        if (remembered) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        if (remembered) "${title.name} nicht mehr merken" else "${title.name} für später merken",
+                    )
+                }
+            }
         }
         title.leaves?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
             Text("Nur noch bis ${it.format(DateTimeFormatter.ofPattern("d.M.yyyy"))}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         }
-        if (onTrailer != null) TextButton({ onTrailer(title) }, contentPadding = PaddingValues(0.dp)) { Text("Trailer auf YouTube suchen") }
+        if (title.series) EpisodeRow(title)
+        if (onTrailer != null) LinkButton("Trailer auf YouTube suchen") { onTrailer(title) }
         if (title.offers.isNotEmpty()) return@Column
         Text("Nicht bei deinen Diensten", style = MaterialTheme.typography.bodyMedium)
         title.cheapest?.let { best ->
             Text(if (best.price == null) "Kostenlos bei ${best.provider}" else "Am günstigsten: ${best.kind.label} bei ${best.provider}, ${price(best)}", style = MaterialTheme.typography.bodyMedium)
         }
-        if (onAlarm != null && title.bestPrice != null) TextButton({ asking = true }, contentPadding = PaddingValues(0.dp)) { Text(if (limit == null) "Preisalarm setzen" else "Preisalarm ab ${euro(limit)}") }
+        if (onAlarm != null && title.bestPrice != null) LinkButton(if (limit == null) "Preisalarm setzen" else "Preisalarm ab ${euro(limit)}") { asking = true }
         if (asking && onAlarm != null) PriceAlarm(limit ?: title.bestPrice?.price, limit != null, { onAlarm(it); asking = false }) { asking = false }
         if (title.elsewhere.isEmpty()) return@Column
-        TextButton({ all = !all }, contentPadding = PaddingValues(0.dp)) { Text(if (all) "Weniger" else "Alle Anbieter") }
+        LinkButton(if (all) "Weniger" else "Alle Anbieter") { all = !all }
         if (all && title.series) Text("Kaufpreise gelten teils nur für einzelne Staffeln.", style = MaterialTheme.typography.bodySmall)
         if (all) title.elsewhere.groupBy { it.kind }.forEach { (kind, offers) ->
             Text(kind.label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)

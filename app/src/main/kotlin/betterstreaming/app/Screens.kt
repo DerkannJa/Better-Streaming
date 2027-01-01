@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import androidx.compose.ui.layout.layout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -41,6 +42,13 @@ private val colors = darkColorScheme(
 @Composable
 fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, content = content)
 
+/** Gleicht den Innenabstand einer Listenzeile aus, damit sie links und rechts mit dem Rest des Menüs abschließt. */
+private fun Modifier.flush() = layout { item, limits ->
+    val edge = 16.dp.roundToPx()
+    val placed = item.measure(limits.copy(minWidth = limits.maxWidth + 2 * edge, maxWidth = limits.maxWidth + 2 * edge))
+    layout(limits.maxWidth, placed.height) { placed.place(-edge, 0) }
+}
+
 /** Normal: antippen wählt genau ein Gerät. Mit Multishare: mehrere ankreuzen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +89,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
             },
             leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = row,
+            modifier = Modifier.flush().then(row),
         )
     }
     Sheet(onClose) {
@@ -113,14 +121,14 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
                 supportingContent = { Text("Spielt hier ab, ohne Fernseher") },
                 leadingContent = { RadioButton(ui.phone, null) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.selectable(ui.phone, role = Role.RadioButton) { remote.selectPhone(); onClose() },
+                modifier = Modifier.flush().selectable(ui.phone, role = Role.RadioButton) { remote.selectPhone(); onClose() },
             )
             if (multi) ListItem(
                 headlineContent = { Text("Dieses Handy") },
                 supportingContent = { Text(if (ui.selected.isEmpty()) "Erst einen Fernseher ankreuzen" else "Läuft mit dem Fernseher mit") },
                 leadingContent = { Checkbox(ui.withPhone, null, enabled = ui.selected.isNotEmpty()) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
+                modifier = Modifier.flush().toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
             )
             // Ausgeschaltetes bleibt erreichbar: Ein Chromecast kann den Fernseher selbst einschalten.
             val off = ui.inactive.filter { ui.on[it.key] == false }
@@ -157,8 +165,8 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
             if (showCode) {
             Text("Nur nötig, wenn ein Gerät fehlt oder nicht startet. Den Code zeigt YouTube am Fernseher unter Einstellungen, „Mit TV-Code verknüpfen“.")
             if (candidate != null) {
-                FilterChip(forCandidate, { forCandidate = true }, { Text("Für ${candidate.title}") })
-                FilterChip(!forCandidate, { forCandidate = false }, { Text("Für ein anderes Gerät") })
+                Pick(forCandidate, "Für ${candidate.title}") { forCandidate = true }
+                Pick(!forCandidate, "Für ein anderes Gerät") { forCandidate = false }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
                 OutlinedTextField(

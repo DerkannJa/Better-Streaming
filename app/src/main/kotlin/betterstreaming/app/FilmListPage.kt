@@ -51,7 +51,7 @@ internal fun SeenButton(title: Title) {
     val store = seenStore() ?: return
     val seen = isSeen(title)
     IconToggleButton(seen, { store.toggle(title) }) {
-        Icon(if (seen) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, if (seen) "${title.name}: gesehen, zurücknehmen" else "${title.name} als gesehen abhaken")
+        Icon(if (seen) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline, if (seen) "${title.name}: gesehen, zurücknehmen" else "${title.name} als gesehen abhaken")
     }
 }
 
@@ -64,7 +64,7 @@ internal fun ListChoice(lists: FilmLists, title: Title) {
     Column {
         Text("In deinen Listen", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ui.saved.forEach { l -> FilterChip(l.titles.any { it.id == title.id }, { lists.toggle(l.id, title) }, { Text(l.name) }) }
+            ui.saved.forEach { l -> Pick(l.titles.any { it.id == title.id }, l.name) { lists.toggle(l.id, title) } }
         }
     }
 }
@@ -170,7 +170,7 @@ internal fun FilmListPage(lists: FilmLists, ui: FilmListsUi, modifier: Modifier,
                 val done = list.titles.count(seen::has)
                 Text("$done von ${list.titles.size} gesehen", style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator({ if (list.titles.isEmpty()) 0f else done / list.titles.size.toFloat() }, Modifier.fillMaxWidth())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Show.entries.forEach { FilterChip(it == show, { show = it }, { Text(it.label) }) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Show.entries.forEach { s -> Pick(s == show, s.label) { show = s } } }
                 if (rows.isEmpty()) Text(if (show == Show.OPEN) "Alles gesehen" else "Nichts dabei")
             }
         }

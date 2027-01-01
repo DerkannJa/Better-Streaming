@@ -138,16 +138,16 @@ internal fun AnimeSection(anime: AnimeList, onRead: (String) -> Unit = {}, onFin
             val (paused, now) = rest.partition { a -> a.paused(listOfNotNull(CrunchyMatch.last(a, sync.played), ui.byHand[a.id]).maxOrNull()) }
             Fold("schaue", "Schaue ich gerade (${now.size})", inner = true) {
                 if (now.isEmpty()) Text("Gerade schaust du laut MyAnimeList nichts.")
-                now.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+                now.forEach { a -> AnimeRow(a, { onFind(a.name) }) }
                 TextButton({ adding = true }, contentPadding = PaddingValues(0.dp)) { Text("Hinzufügen") }
             }
             // Kommt eine neue Folge oder Staffel dazu, wandert der Anime von selbst zurück nach oben.
             if (through.isNotEmpty()) Fold("aktuell", "Auf dem neuesten Stand (${through.size})", inner = true) {
-                through.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+                through.forEach { a -> AnimeRow(a, { onFind(a.name) }) }
             }
             if (paused.isNotEmpty()) Fold("pausiert", "Pausiert (${paused.size})", inner = true) {
                 Text("Seit über 60 Tagen nichts gesehen. Schaust du weiter, stehen sie wieder oben.", style = MaterialTheme.typography.bodySmall)
-                paused.forEach { a -> AnimeRow(a, { onFind(a.name) }) { anime.watched(a, a.watched + 1) } }
+                paused.forEach { a -> AnimeRow(a, { onFind(a.name) }) }
             }
             val (rated, unrated) = ui.finished.partition { it.score > 0 }
             if (unrated.isNotEmpty()) Fold("bewerten", "Noch nicht bewertet (${unrated.size})", inner = true) { Scores(unrated) { rating = it } }
@@ -200,7 +200,7 @@ internal fun RateDialog(anime: Anime, onRate: (Int) -> Unit, onClose: () -> Unit
 )
 
 @Composable
-internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+internal fun AnimeRow(a: Anime, onFind: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Bei deinen Diensten suchen") { onFind() }, verticalAlignment = Alignment.CenterVertically) {
         AsyncImage(a.poster, null, Modifier.size(48.dp, 68.dp))
         Column(Modifier.padding(horizontal = 12.dp)) {
@@ -208,7 +208,6 @@ internal fun AnimeRow(a: Anime, onFind: () -> Unit, onNext: () -> Unit) = Row(ve
             Text("Folge ${a.watched}" + if (a.total > 0) " von ${a.total}" else "", style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (a.total == 0 || a.watched < a.total) FilledTonalButton(onNext) { Text("Folge ${a.watched + 1} gesehen") }
 }
 
 @Composable

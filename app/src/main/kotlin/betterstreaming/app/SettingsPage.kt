@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -26,6 +28,7 @@ internal fun SettingsPage(app: StreamingApp, modifier: Modifier, onDevices: () -
             Text("Einstellungen", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+            Group("Meine Dienste") { ServiceRows(app.services) }
             Group("Konten") { NetflixAccount(app.resume); MalAccount(app.anime); CrunchyAccount(app.anime, app.crunchy, app.resume); ClaudeAccount(app.lists) }
             Group("Fernseher") { Account("Geräte", "Standardgerät, Namen, Ausblenden, TV-Code") { TextButton(onDevices) { Text("Verwalten") } } }
             Group("App") { VersionRow(); YouTubeLinksRow(); ProfileHelperRow() }
@@ -56,6 +59,18 @@ private fun Disconnect(name: String, loss: String, onYes: () -> Unit) {
     var sure by remember { mutableStateOf(false) }
     TextButton({ sure = true }) { Text(if (name == "Claude") "Entfernen" else "Trennen") }
     if (sure) AlertDialog({ sure = false }, { TextButton({ sure = false; onYes() }) { Text("Ja") } }, title = { Text(if (name == "Claude") "Claude-Schlüssel entfernen?" else "$name trennen?") }, text = { Text(loss) }, dismissButton = { TextButton({ sure = false }) { Text("Abbrechen") } })
+}
+
+@Composable
+private fun ServiceRows(services: MyServices) {
+    val hidden by services.hidden.collectAsStateWithLifecycle()
+    Text("Abgewählte Dienste kommen bei Vorschlägen, Neu und Beliebt nicht mehr vor. Bei der Suche zeigen sie sich nur noch als anderer Anbieter.", style = MaterialTheme.typography.bodySmall)
+    Service.entries.forEach { s ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = s !in hidden, role = Role.Switch, onValueChange = { services.toggle(s) }), verticalAlignment = Alignment.CenterVertically) {
+            Text(s.label, Modifier.weight(1f))
+            Switch(checked = s !in hidden, onCheckedChange = null)
+        }
+    }
 }
 
 @Composable
@@ -90,8 +105,8 @@ private fun CrunchyAccount(anime: AnimeList, sync: CrunchySync, resume: ResumeLi
     var login by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf(false) }
     val expired = ui.connected && (ui.signIn || Service.CRUNCHYROLL in list.signIn)
-    Account("Crunchyroll", if (expired) "Anmeldung abgelaufen" else if (ui.connected) "Verbunden, gleicht von selbst ab" else if (mal.connected) "Für „Weiterschauen“ und den Abgleich" else "Erst MyAnimeList verbinden", expired) {
-        if (mal.connected && (!ui.connected || expired)) TextButton({ login = true }) { Text("Anmelden") }
+    Account("Crunchyroll", if (expired) "Anmeldung abgelaufen" else if (ui.connected && mal.connected) "Verbunden, gleicht von selbst ab" else if (ui.connected) "Verbunden für „Weiterschauen“. Damit gesehene Folgen eingetragen werden, noch MyAnimeList verbinden." else "Für „Weiterschauen“ und den Abgleich", expired) {
+        if (!ui.connected || expired) TextButton({ login = true }) { Text("Anmelden") }
         if (ui.connected) Disconnect("Crunchyroll", "Gesehene Folgen werden dann nicht mehr eingetragen.", sync::disconnect)
     }
     if (ui.connected && ui.last > 0 && ui.plan.isEmpty()) TextButton({ extra = true }, enabled = !ui.busy, contentPadding = PaddingValues(0.dp)) { Text("Weiteren Crunchyroll-Account einmalig übernehmen") }
