@@ -166,6 +166,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             } else when (tab) {
                 TitlesTab.START -> {
                     // Ohne Anmeldung kommen zuerst die Vorschläge; die Anmeldungen bleiben knapp darunter.
+                    item("ueberblick") { Overview(resume, anime, watchlist) }
                     if (resume != null && linked) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
                     item("vorschlag") { Suggest(find = { m, l -> TitleSearch { hiddenServices(store) }.suggestions(m, l) }) { details = it } }
                     if (resume != null && !linked) item("anmelden") { ResumeSection(resume, compact = true) {} }
