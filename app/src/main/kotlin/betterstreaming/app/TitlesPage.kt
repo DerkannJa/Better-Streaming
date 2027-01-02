@@ -5,6 +5,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,6 +139,9 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     }
     val filmLists = lists?.ui?.collectAsStateWithLifecycle()?.value
     if (lists != null && filmLists?.shown != null) return FilmListPage(lists, filmLists, modifier, { start(it.first, it.second) }, castButton) { details = it }
+    // Die Coverfarbe gehört zu „Weiterschauen“ auf der Startseite.
+    val home = tab == TitlesTab.START && text.isBlank()
+    DisposableEffect(home) { onDispose { PageTone.color = null } }
     val alert = anime?.alert()
     val screen = LocalConfiguration.current
     // Handy quer: Reiter neben der Suche, sonst bleibt für die Titel kaum Höhe.
@@ -138,7 +154,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             }
         }
         // Große Schrift passt nicht in vier gleiche Teile, dann lässt sich die Reihe schieben.
-        if (LocalDensity.current.fontScale > 1.3f) PrimaryScrollableTabRow(tab.ordinal, place, edgePadding = 0.dp, tabs = entries) else PrimaryTabRow(tab.ordinal, place, tabs = entries)
+        if (LocalDensity.current.fontScale > 1.3f) PrimaryScrollableTabRow(tab.ordinal, place, containerColor = Color.Transparent, edgePadding = 0.dp, tabs = entries) else PrimaryTabRow(tab.ordinal, place, containerColor = Color.Transparent, tabs = entries)
     }
     Column(modifier) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,7 +176,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                     if (it == "Suche nicht erreichbar") LinkButton("Noch einmal") { retry++ }
                 } }
                 items(titles.map { it.without(hidden) }, { "titel" + it.id }) { title ->
-                    TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb) { s, u -> start(s, u) }
+                    TitleRow(title, remembered.any { it.title.id == title.id }, false, { watchlist.toggle(title) }, onTrailer = onTrailer, onImdb = onImdb, folds = true) { s, u -> start(s, u) }
                 }
                 if (titles.isNotEmpty()) item("quelle") { Text("Angebote und Preise von JustWatch, Angaben ohne Gewähr", style = MaterialTheme.typography.bodySmall) }
             } else when (tab) {
@@ -189,7 +205,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                         Fold("merken", if (remembered.isEmpty()) "Für später" else "Für später (${remembered.size})", start = true) {
                             Text(if (remembered.isEmpty()) "Tippe bei einem Titel auf das Lesezeichen, dann steht er hier." else "Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
                             remembered.sortedByDescending { it.title.offers.isNotEmpty() }.forEach { (title, arrived, limit) ->
-                                key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb) { s, u -> start(s, u) } }
+                                key(title.id) { TitleRow(title, true, arrived, { watchlist.toggle(title) }, limit, { watchlist.alarm(title, it) }, onImdb = onImdb, folds = true) { s, u -> start(s, u) } }
                             }
                         }
                     }
@@ -199,60 +215,81 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     }
 }
 
+/** Ein Titel auf der Farbe seines Covers. Mit [folds] klappt ein Tipp die Einzelheiten auf und zu, sonst stehen sie immer da. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, limit: Double? = null, onAlarm: ((Double?) -> Unit)? = null, onTrailer: ((Title) -> Unit)? = null, onImdb: (String) -> Unit = {}, onOpen: (Service, String) -> Unit) = Row {
+internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRemember: () -> Unit, limit: Double? = null, onAlarm: ((Double?) -> Unit)? = null, onTrailer: ((Title) -> Unit)? = null, onImdb: (String) -> Unit = {}, folds: Boolean = false, onOpen: (Service, String) -> Unit) {
     var asking by remember { mutableStateOf(false) }
     var all by rememberSaveable(title.id) { mutableStateOf(false) }
+    var open by rememberSaveable(title.id) { mutableStateOf(!folds) }
     val browser = LocalUriHandler.current
     val narrow = LocalConfiguration.current.screenWidthDp < 360
-    Quick(title, Modifier.size(if (narrow) 64.dp else 80.dp, if (narrow) 96.dp else 120.dp), null) { AsyncImage(title.poster, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.extraSmall)) }
-    Spacer(Modifier.width(16.dp))
-    Column(Modifier.weight(1f)) {
-        Text(title.name, style = MaterialTheme.typography.titleLarge)
-        Facts(title, onImdb)
-        if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
-        if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
-        else if (title.offers.isNotEmpty()) Text("Bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
-        // Unter dem Text, damit der Titel die ganze Breite hat.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }
-            Row(if (title.offers.isEmpty()) Modifier.offset(x = (-12).dp) else Modifier) {
-                SeenButton(title)
-                IconToggleButton(remembered, { onRemember() }) {
-                    Icon(
-                        if (remembered) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        if (remembered) "${title.name} nicht mehr merken" else "${title.name} für später merken",
-                    )
+    val height by animateDpAsState(if (folds && open) (if (narrow) 132.dp else 168.dp) else if (narrow) 96.dp else 120.dp, tween(FOLD), label = "Cover")
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(FOLD), label = "Pfeil")
+    val tap = if (folds) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open }.semantics { stateDescription = if (open) "aufgeklappt" else "zugeklappt" } else Modifier
+    // Graue Nebentexte wären auf der Coverfarbe zu schwach.
+    MaterialTheme(MaterialTheme.colorScheme.copy(onSurfaceVariant = MaterialTheme.colorScheme.onSurface)) {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).toned(posterTone(title.poster)).then(tap).padding(12.dp)) {
+            Quick(title, Modifier.size(height * 2 / 3, height), if (folds) ({ open = !open }) else null) { AsyncImage(title.poster, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.extraSmall)) }
+            Spacer(Modifier.width(if (narrow) 12.dp else 16.dp))
+            Column(Modifier.weight(1f)) {
+                Row {
+                    Text(title.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (folds) Icon(Icons.Default.ExpandMore, null, Modifier.rotate(turn))
                 }
-            }
-        }
-        title.leaves?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
-            Text("Nur noch bis ${it.format(DateTimeFormatter.ofPattern("d.M.yyyy"))}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-        }
-        if (title.series) EpisodeRow(title)
-        if (onTrailer != null) LinkButton("Trailer auf YouTube suchen") { onTrailer(title) }
-        if (title.offers.isNotEmpty()) return@Column
-        Text("Nicht bei deinen Diensten", style = MaterialTheme.typography.bodyMedium)
-        title.cheapest?.let { best ->
-            Text(if (best.price == null) "Kostenlos bei ${best.provider}" else "Am günstigsten: ${best.kind.label} bei ${best.provider}, ${price(best)}", style = MaterialTheme.typography.bodyMedium)
-        }
-        if (onAlarm != null && title.bestPrice != null) LinkButton(if (limit == null) "Preisalarm setzen" else "Preisalarm ab ${euro(limit)}") { asking = true }
-        if (asking && onAlarm != null) PriceAlarm(limit ?: title.bestPrice?.price, limit != null, { onAlarm(it); asking = false }) { asking = false }
-        if (title.elsewhere.isEmpty()) return@Column
-        LinkButton(if (all) "Weniger" else "Alle Anbieter") { all = !all }
-        if (all && title.series) Text("Kaufpreise gelten teils nur für einzelne Staffeln.", style = MaterialTheme.typography.bodySmall)
-        if (all) title.elsewhere.groupBy { it.kind }.forEach { (kind, offers) ->
-            Text(kind.label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
-            offers.forEach { offer ->
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { runCatching { browser.openUri(offer.url) } }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (offer.needsPrime) "${offer.provider}, nur mit Prime" else offer.provider, Modifier.weight(1f))
-                    if (offer.price != null) Text(price(offer))
+                Facts(title, onImdb)
+                if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
+                else if (title.offers.isNotEmpty()) Text("Bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
+                // Unter dem Text, damit der Titel die ganze Breite hat.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }
+                    Row(if (title.offers.isEmpty()) Modifier.offset(x = (-12).dp) else Modifier) {
+                        SeenButton(title)
+                        IconToggleButton(remembered, { onRemember() }) {
+                            Icon(
+                                if (remembered) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                if (remembered) "${title.name} nicht mehr merken" else "${title.name} für später merken",
+                            )
+                        }
+                    }
+                }
+                title.leaves?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
+                    Text("Nur noch bis ${it.format(DateTimeFormatter.ofPattern("d.M.yyyy"))}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                }
+                if (title.offers.isEmpty()) {
+                    Text("Nicht bei deinen Diensten", style = MaterialTheme.typography.bodyMedium)
+                    title.cheapest?.let { best ->
+                        Text(if (best.price == null) "Kostenlos bei ${best.provider}" else "Am günstigsten: ${best.kind.label} bei ${best.provider}, ${price(best)}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                AnimatedVisibility(open, enter = expandVertically(tween(FOLD), Alignment.Top) + fadeIn(tween(FOLD)), exit = shrinkVertically(tween(FOLD), Alignment.Top) + fadeOut(tween(FOLD / 2))) {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (title.details.genres.isNotEmpty()) Text(title.details.genres.take(3).joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                        if (title.series) EpisodeRow(title)
+                        if (onTrailer != null) LinkButton("Trailer auf YouTube suchen") { onTrailer(title) }
+                        if (title.offers.isNotEmpty()) return@Column
+                        if (onAlarm != null && title.bestPrice != null) LinkButton(if (limit == null) "Preisalarm setzen" else "Preisalarm ab ${euro(limit)}") { asking = true }
+                        if (title.elsewhere.isEmpty()) return@Column
+                        LinkButton(if (all) "Weniger" else "Alle Anbieter") { all = !all }
+                        if (all && title.series) Text("Kaufpreise gelten teils nur für einzelne Staffeln.", style = MaterialTheme.typography.bodySmall)
+                        if (all) title.elsewhere.groupBy { it.kind }.forEach { (kind, offers) ->
+                            Text(kind.label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
+                            offers.forEach { offer ->
+                                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { runCatching { browser.openUri(offer.url) } }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (offer.needsPrime) "${offer.provider}, nur mit Prime" else offer.provider, Modifier.weight(1f))
+                                    if (offer.price != null) Text(price(offer))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    if (asking && onAlarm != null) PriceAlarm(limit ?: title.bestPrice?.price, limit != null, { onAlarm(it); asking = false }) { asking = false }
 }
+
+private const val FOLD = 300
 
 private fun price(offer: Elsewhere): String {
     val amount = euro(offer.price!!)

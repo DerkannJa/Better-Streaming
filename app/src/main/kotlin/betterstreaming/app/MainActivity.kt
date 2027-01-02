@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -235,6 +236,8 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     val floor = sheets.top?.let { it - with(density) { (area.calculateTopPadding() + 8.dp).toPx() } }
     CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }) { Box(Modifier.fillMaxSize()) {
     Scaffold(
+        // Der Grund wird darunter gemalt, damit er die Farbe des Covers annehmen kann.
+        Modifier.pageGround(page == Page.TITLES && !settings), containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (!fullscreen) Column {

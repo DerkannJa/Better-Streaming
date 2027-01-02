@@ -15,9 +15,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
@@ -41,6 +38,8 @@ import androidx.webkit.WebViewCompat
 import betterstreaming.core.LoungeException
 import betterstreaming.core.Resume
 import betterstreaming.core.Service
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -276,11 +275,11 @@ internal fun ResumeSection(list: ResumeList, compact: Boolean = false, onPick: (
         }
         return
     }
-    Fold("weiter", "Weiterschauen", fixed = true) {
+    Fold("weiter", "Weiterschauen", fixed = true, plain = true) {
         for (service in listOf(Service.CRUNCHYROLL, Service.NETFLIX).filter { it !in hidden }) {
             Text(service.label, style = MaterialTheme.typography.titleSmall)
             val items = ui.items[service].orEmpty()
-            if (items.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(items, { it.url }) { ResumeCard(it, onPick) } }
+            if (items.isNotEmpty()) CoverStrip(items, { it.url }, { it.image }) { item, width, shift -> ResumeCard(item, width, shift, onPick) }
             when {
                 service !in ui.linked && service == Service.NETFLIX -> FilledTonalButton({ login = true }) { Text("Bei Netflix anmelden") }
                 service !in ui.linked -> FilledTonalButton({ crunchyLogin = true }) { Text("Bei Crunchyroll anmelden") }
@@ -295,13 +294,16 @@ internal fun ResumeSection(list: ResumeList, compact: Boolean = false, onPick: (
 }
 
 @Composable
-private fun ResumeCard(item: Resume, onPick: (Resume) -> Unit) = Column(Modifier.width(184.dp).clickable(role = Role.Button, onClickLabel = "Am Fernseher weiterschauen") { onPick(item) }) {
-    Surface(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        AsyncImage(item.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        item.progress?.let { p -> Box(contentAlignment = Alignment.BottomStart) { LinearProgressIndicator({ p }, Modifier.fillMaxWidth().height(4.dp), drawStopIndicator = {}) } }
+private fun ResumeCard(item: Resume, width: Dp, shift: () -> Float, onPick: (Resume) -> Unit) = Column(Modifier.width(width).clip(MaterialTheme.shapes.medium).toned(posterTone(item.image)).clickable(role = Role.Button, onClickLabel = "Am Fernseher weiterschauen") { onPick(item) }) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clipToBounds(), contentAlignment = Alignment.BottomStart) {
+        // Etwas größer als der Rahmen, damit beim Verschieben kein Rand frei wird.
+        AsyncImage(item.image, null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.16f; scaleY = 1.16f; translationX = -shift() * size.width * 0.08f }, contentScale = ContentScale.Crop)
+        item.progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth().height(4.dp), drawStopIndicator = {}) }
     }
-    Text(item.title, Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-    Text(item.line, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.padding(12.dp)) {
+        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        Text(item.line, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

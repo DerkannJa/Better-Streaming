@@ -1,5 +1,6 @@
 package betterstreaming.app
 
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.onFirst
 import okio.buffer
 import android.content.Context
@@ -459,6 +460,29 @@ class StartTest {
             compose.onNodeWithText("ab 15,99\u00a0€ im Monat").assertExists()
             compose.onNodeWithContentDescription("Titel x für später merken").performClick()
             compose.runOnIdle { assertEquals(1, saved) }
+        }
+    }
+
+    @Test fun `Coverfarben lassen helle Schrift lesbar`() {
+        fun light(c: androidx.compose.ui.graphics.Color) = androidx.core.graphics.ColorUtils.calculateLuminance(c.toArgb())
+        fun contrast(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) = (maxOf(light(a), light(b)) + 0.05) / (minOf(light(a), light(b)) + 0.05)
+        for (hue in 0 until 360 step 15) for (strength in listOf(0f, 0.3f, 1f)) for (value in listOf(0.1f, 1f)) {
+            val cover = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), strength, value))) }
+            val tone = toneOf(cover)
+            for (text in listOf(0xFFF1EADB, 0xFF5FD3B0, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.row) >= 4.5)
+            for (text in listOf(0xFFF1EADB, 0xFFA89FB0, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.page) >= 4.5)
+        }
+    }
+
+    @Test fun `Titelzeile klappt auf und wieder zu`() {
+        val t = title("x", elsewhere = listOf(Elsewhere(Elsewhere.Kind.RENT, "MagentaTV", 2.99, "https://m")))
+        ActivityScenario.launch(ComponentActivity::class.java).use { s ->
+            s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, {}, folds = true) { _, _ -> } } } }
+            compose.onNodeWithText("Alle Anbieter").assertDoesNotExist()
+            compose.onNodeWithText("Titel x", useUnmergedTree = true).performClick()
+            compose.onNodeWithText("Alle Anbieter").assertExists()
+            compose.onNodeWithText("Titel x", useUnmergedTree = true).performClick()
+            compose.onNodeWithText("Alle Anbieter").assertDoesNotExist()
         }
     }
 

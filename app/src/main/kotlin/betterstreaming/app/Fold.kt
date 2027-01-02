@@ -50,9 +50,9 @@ internal object Folds {
     }
 }
 
-/** Aufklappbarer Abschnitt, mit [fixed] nur eine Karte mit Überschrift. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man zugeklappt wissen sollte. */
+/** Aufklappbarer Abschnitt, mit [fixed] nur eine Karte mit Überschrift. Merkt sich unter [key] dauerhaft, ob er offen ist. [note]: was man zugeklappt wissen sollte. [plain]: ohne Kasten, direkt auf dem Seitengrund. */
 @Composable
-internal fun Fold(key: String, label: String, note: String? = null, inner: Boolean = false, start: Boolean = false, fixed: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun Fold(key: String, label: String, note: String? = null, inner: Boolean = false, start: Boolean = false, fixed: Boolean = false, plain: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("sections", Context.MODE_PRIVATE) }
     var open by remember(key, fixed, Folds.changes) { mutableStateOf(fixed || prefs.getBoolean(key, start)) }
@@ -62,7 +62,7 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
             Row(
                 (if (fixed) Modifier.fillMaxWidth().semantics { heading() } else Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open; prefs.edit().putBoolean(key, open).apply() }
                     .semantics { heading(); stateDescription = if (open) "aufgeklappt" else "zugeklappt" })
-                    .heightIn(min = if (inner) 48.dp else 56.dp).padding(horizontal = if (inner) 0.dp else 16.dp, vertical = 8.dp),
+                    .heightIn(min = if (inner) 48.dp else 56.dp).padding(horizontal = if (inner || plain) 0.dp else 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -76,9 +76,9 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
                 enter = expandVertically(tween(TIME), Alignment.Top) + fadeIn(tween(TIME)),
                 exit = shrinkVertically(tween(TIME), Alignment.Top) + fadeOut(tween(TIME / 2)),
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = if (inner) 0.dp else 16.dp).padding(bottom = if (inner) 8.dp else 16.dp), Arrangement.spacedBy(8.dp), content = content)
+                Column(Modifier.fillMaxWidth().padding(horizontal = if (inner || plain) 0.dp else 16.dp).padding(bottom = if (inner) 8.dp else 16.dp), Arrangement.spacedBy(8.dp), content = content)
             }
         }
     }
-    if (inner) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow) { body() }
+    if (inner || plain) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow) { body() }
 }
