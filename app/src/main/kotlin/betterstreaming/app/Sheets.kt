@@ -14,7 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -36,9 +38,10 @@ import kotlinx.coroutines.launch
  * diese hier liegen darunter und melden mit [top], wo sie beginnen, damit das Video ausweichen kann.
  */
 internal class Sheets {
-    class Entry(content: @Composable ColumnScope.() -> Unit, onClose: () -> Unit) {
+    class Entry(content: @Composable ColumnScope.() -> Unit, onClose: () -> Unit, color: Color) {
         var content by mutableStateOf(content)
         var onClose by mutableStateOf(onClose)
+        var color by mutableStateOf(color)
     }
 
     val open = mutableStateListOf<Entry>()
@@ -51,10 +54,12 @@ internal val LocalSheets = staticCompositionLocalOf<Sheets?> { null }
 /** Menü von unten. Ohne [SheetHost], etwa beim Teilen aus einer anderen App, kommt Androids eigenes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val sheets = LocalSheets.current ?: return ModalBottomSheet(onDismissRequest = onClose, content = content)
-    val entry = remember { Sheets.Entry(content, onClose) }
-    SideEffect { entry.content = content; entry.onClose = onClose }
+internal fun Sheet(onClose: () -> Unit, color: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    // Standard ist die Seitenfarbe, sonst der dunkle Grund: kein Lila mehr.
+    val base = color ?: PageTone.color ?: MaterialTheme.colorScheme.background
+    val sheets = LocalSheets.current ?: return ModalBottomSheet(onDismissRequest = onClose, containerColor = base, contentColor = MaterialTheme.colorScheme.onSurface, content = content)
+    val entry = remember { Sheets.Entry(content, onClose, base) }
+    SideEffect { entry.content = content; entry.onClose = onClose; entry.color = base }
     DisposableEffect(sheets) { sheets.open += entry; onDispose { sheets.open -= entry; if (sheets.open.isEmpty()) sheets.top = null } }
 }
 
@@ -92,15 +97,17 @@ private fun Shown(entry: Sheets.Entry, free: Dp, onTop: (Float) -> Unit) = BoxWi
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * (1 - come.value)))
         .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Menü schließen") { close() })
     val status = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
+    // Ab Tablet ein Dialog in der Mitte, auf dem Handy von unten.
+    val wide = maxWidth >= 760.dp && maxHeight >= 560.dp
     Surface(
-        Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().heightIn(max = maxOf(maxHeight - status - maxOf(free, 24.dp), maxHeight * 0.45f))
+        Modifier.align(if (wide) Alignment.Center else Alignment.BottomCenter).widthIn(max = if (wide) 560.dp else 640.dp).fillMaxWidth().heightIn(max = maxOf(maxHeight - status - maxOf(free, 24.dp), maxHeight * 0.45f))
             .offset { IntOffset(0, (down.value + come.value * height).roundToInt()) }
             .onSizeChanged { height = it.height }.onGloballyPositioned { onTop(it.positionInRoot().y - come.value * height) }
             .nestedScroll(scroll)
             .draggable(rememberDraggableState(::pull), Orientation.Vertical, onDragStopped = { settle(it) })
             .clickable(remember { MutableInteractionSource() }, null) {}
             .semantics { paneTitle = "Menü" },
-        shape = BottomSheetDefaults.ExpandedShape, color = BottomSheetDefaults.ContainerColor,
+        shape = if (wide) RoundedCornerShape(28.dp) else BottomSheetDefaults.ExpandedShape, color = entry.color, contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
             Box(Modifier.align(Alignment.CenterHorizontally)) { BottomSheetDefaults.DragHandle() }

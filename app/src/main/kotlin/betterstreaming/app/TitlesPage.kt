@@ -86,7 +86,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
         val key = Folds.wanted ?: return@LaunchedEffect
         text = ""; memory.details = null; lists?.close()
         tab = when (key) { "anime" -> TitlesTab.SERIES; "merken" -> TitlesTab.LISTS; else -> tab }
-        val item = if (tab == TitlesTab.SERIES) 2 else if (tab == TitlesTab.LISTS && lists != null) 1 else 0
+        val item = if (tab == TitlesTab.SERIES) 2 else 0
         // Noch einmal, wenn der Abschnitt ganz aufgeklappt ist; vorher reicht der Platz zum Hinscrollen oft nicht.
         repeat(2) { places.getValue(tab).requestScrollToItem(item); delay(300) }
         Folds.wanted = null
@@ -142,10 +142,14 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     // Die Coverfarbe gehört zu „Weiterschauen“ auf der Startseite.
     val home = tab == TitlesTab.START && text.isBlank()
     DisposableEffect(home) { onDispose { PageTone.color = null } }
+    // Heruntergescrollt ist „Weiterschauen“ noch nicht wieder aufgebaut, die Farbe kommt dann von hier.
+    LaunchedEffect(home, linked) { if (home && linked) PageTone.color = PageTone.last }
     val alert = anime?.alert()
     val screen = LocalConfiguration.current
     // Handy quer: Reiter neben der Suche, sonst bleibt für die Titel kaum Höhe.
     val flat = screen.screenHeightDp < 480 && screen.screenWidthDp >= 600
+    // Auf kleinen Handys und bei großer Schrift passt der ganze Name nicht ins Feld.
+    val narrow = screen.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.3f
     val tabs = @Composable { place: Modifier ->
         val entries = @Composable {
             TitlesTab.entries.forEach { t ->
@@ -159,7 +163,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
     Column(modifier) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                text, ::search, Modifier.weight(1f), singleLine = true, label = { Text("Film oder Serie", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text, ::search, Modifier.weight(1f), singleLine = true, label = { Text(if (narrow) "Suchen" else "Film oder Serie", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 trailingIcon = if (text.isEmpty()) null else ({ IconButton({ text = "" }) { Icon(Icons.Default.Close, "Suche leeren") } }),
             )
@@ -199,7 +203,6 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                     if (series && anime != null) item("anime") { AnimeSection(anime, onImdb, ::search) }
                 }
                 TitlesTab.LISTS -> {
-                    if (lists != null) item("listen") { FilmListSection(lists) }
                     item("merken") {
                         Fold("merken", if (remembered.isEmpty()) "Für später" else "Für später (${remembered.size})", start = true) {
                             Text(if (remembered.isEmpty()) "Tippe bei einem Titel auf das Lesezeichen, dann steht er hier." else "Du bekommst eine Meldung, wenn ein Titel bei deinen Diensten auftaucht, bald endet oder neue Folgen hat.", style = MaterialTheme.typography.bodySmall)
@@ -208,6 +211,7 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
                             }
                         }
                     }
+                    if (lists != null) item("listen") { FilmListSection(lists) }
                 }
             }
         }
@@ -228,7 +232,9 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
     val tap = if (folds) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open }.semantics { stateDescription = if (open) "aufgeklappt" else "zugeklappt" } else Modifier
     // Graue Nebentexte wären auf der Coverfarbe zu schwach.
     MaterialTheme(MaterialTheme.colorScheme.copy(onSurfaceVariant = MaterialTheme.colorScheme.onSurface)) {
-        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).toned(posterTone(title.poster)).then(tap).padding(12.dp)) {
+        // Im Titelfenster trägt schon das ganze Fenster die Coverfarbe.
+        val box = if (folds) Modifier.clip(MaterialTheme.shapes.medium).toned(posterTone(title.poster)).then(tap).padding(12.dp) else Modifier
+        Row(Modifier.fillMaxWidth().then(box)) {
             Quick(title, Modifier.size(height * 2 / 3, height), if (folds) ({ open = !open }) else null) { AsyncImage(title.poster, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.extraSmall)) }
             Spacer(Modifier.width(if (narrow) 12.dp else 16.dp))
             Column(Modifier.weight(1f)) {
@@ -238,7 +244,6 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
                 }
                 Facts(title, onImdb)
                 if (arrived) Text("Neu bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
-                else if (title.offers.isNotEmpty()) Text("Bei deinen Diensten", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
                 // Unter dem Text, damit der Titel die ganze Breite hat.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     title.offers.forEach { (service, url) -> Button({ onOpen(service, url) }) { Text(service.label) } }

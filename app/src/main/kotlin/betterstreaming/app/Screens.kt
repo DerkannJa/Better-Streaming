@@ -154,9 +154,9 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
                 }.padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Multishare")
-                    Text("Dasselbe auf mehreren Geräten zeigen, auch am Handy", style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("Auf mehreren Geräten")
+                    Text("Dasselbe zugleich zeigen, auch auf diesem Handy", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(multi, onCheckedChange = null, colors = switchColors())
             }
@@ -325,7 +325,7 @@ fun CastButton(ui: RemoteUi, modifier: Modifier = Modifier, dark: Boolean = true
         Icon(
             if (chosen) Icons.Default.CastConnected else Icons.Default.Cast,
             if (chosen) "Gerät wechseln, gewählt: ${ui.names}" else "Gerät wählen",
-            tint = if (!dark) Color.Black else if (chosen) MaterialTheme.colorScheme.primary else Color.White,
+            tint = if (!dark) Color.Black else if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
         )
     }
 }

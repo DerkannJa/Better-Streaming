@@ -63,7 +63,7 @@ class StartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithTag("titel").performScrollToNode(hasText("App am Fernseher öffnen"))
             compose.onNodeWithText("MagentaTV").assertExists(); compose.onNodeWithContentDescription("Gerät wählen").performClick()
-            compose.onNodeWithText("Multishare").performClick()
+            compose.onNodeWithText("Auf mehreren Geräten").performClick()
             compose.onNodeWithText("Dieses Handy").assertExists()
             compose.onNodeWithText("Erst einen Fernseher ankreuzen").assertExists()
             compose.onNodeWithText("Fertig, 0 Geräte").assertExists()
@@ -993,23 +993,23 @@ class StartTest {
             fun open(): Boolean { var caught = false; it.onActivity { a -> caught = !a.isFinishing }; return caught }
             compose.onNodeWithText("Web").performClick(); compose.onNodeWithText("Filme & Serien").performClick()
             // Erst die Suche, dann die vorige Seite, dann YouTube.
-            compose.onNodeWithText("Film oder Serie").performTextInput("Frieren"); back()
-            compose.onNodeWithText("Frieren").assertDoesNotExist(); compose.onNodeWithText("Film oder Serie").assertIsDisplayed()
+            compose.onNodeWithText("Suchen").performTextInput("Frieren"); back()
+            compose.onNodeWithText("Frieren").assertDoesNotExist(); compose.onNodeWithText("Suchen").assertIsDisplayed()
             back(); compose.onNodeWithText("Adresse oder Suche").assertIsDisplayed()
-            back(); compose.onNodeWithText("Adresse oder Suche").assertDoesNotExist(); compose.onNodeWithText("Film oder Serie").assertDoesNotExist(); assertTrue(open())
+            back(); compose.onNodeWithText("Adresse oder Suche").assertDoesNotExist(); compose.onNodeWithText("Suchen").assertDoesNotExist(); assertTrue(open())
             // Hin und her ergibt keine endlose Kette, und erst auf YouTube schließt die Geste die App.
             repeat(3) { compose.onNodeWithText("Filme & Serien").performClick(); compose.onNodeWithText("YouTube").performClick() }
-            back(); assertTrue(open()); compose.onNodeWithText("Film oder Serie").assertIsDisplayed()
-            back(); assertTrue(open()); compose.onNodeWithText("Film oder Serie").assertDoesNotExist()
+            back(); assertTrue(open()); compose.onNodeWithText("Suchen").assertIsDisplayed()
+            back(); assertTrue(open()); compose.onNodeWithText("Suchen").assertDoesNotExist()
             it.onActivity { a -> assertFalse(a.onBackPressedDispatcher.hasEnabledCallbacks()) }
         }
     }
 
     @Test fun `Aus einer Meldung geoeffnet fuehrt zurueck zu YouTube`() {
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).setAction(Watchlist.OPEN)).use {
-            compose.onNodeWithText("Film oder Serie").assertIsDisplayed(); compose.waitForIdle()
+            compose.onNodeWithText("Suchen").assertIsDisplayed(); compose.waitForIdle()
             it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithText("Film oder Serie").assertDoesNotExist(); assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, it.state)
+            compose.onNodeWithText("Suchen").assertDoesNotExist(); assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, it.state)
         }
     }
 
@@ -1141,8 +1141,11 @@ class StartTest {
     @Test fun `IMDb-Wert oeffnet die Seite und Zurueck fuehrt wieder zum Titel`() {
         val t = title("i").copy(details = betterstreaming.core.Details(rating = 8.9, imdb = "tt22248376")); val opened = mutableListOf<String>()
         ActivityScenario.launch(ComponentActivity::class.java).use { s ->
-            s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, {}, onImdb = { opened += it }) { _, _ -> } } } }
-            compose.onNodeWithText("Film, 2024\nIMDb\u00a08,9").performClick(); compose.runOnIdle { assertEquals(listOf("https://www.imdb.com/title/tt22248376/"), opened) }
+            s.onActivity { it.setContent { StreamingTheme { TitleRow(t, false, false, {}, onImdb = { opened += it }, folds = true) { _, _ -> } } } }
+            // Nur die IMDb-Zeile führt hinaus, die Eckdaten klappen auf.
+            compose.onNodeWithText("Film, 2024", useUnmergedTree = true).performClick(); compose.runOnIdle { assertEquals(emptyList<String>(), opened) }
+            compose.onNode(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "aufgeklappt")).assertExists()
+            compose.onNodeWithText("IMDb\u00a08,9").performClick(); compose.runOnIdle { assertEquals(listOf("https://www.imdb.com/title/tt22248376/"), opened) }
         }
         // Nur lesen: spielt nichts ab, fragt nicht nach einem Gerät, und Zurück verlässt die Seite in einem Schritt.
         val shared = androidx.compose.runtime.mutableStateOf<SharedPage?>(null); var picks = 0; var returns = 0

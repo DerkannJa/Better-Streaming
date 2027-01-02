@@ -44,18 +44,17 @@ internal fun facts(title: Title): String = listOfNotNull(
     title.details.age?.let { "ab\u00a0$it" },
 ).joinToString(", ")
 
-/** Eckdaten, darunter in eigener Zeile der IMDb-Wert: gelb, fett und führt zur Seite des Titels. */
+/** Eckdaten, darunter in eigener Zeile der IMDb-Wert: gelb, fett und führt zur Seite des Titels. Nur diese Zeile öffnet IMDb, der Rest klappt auf. */
 @Composable
 internal fun Facts(title: Title, onImdb: (String) -> Unit) {
     val url = title.imdb
     val score = title.details.rating?.let { "IMDb\u00a0" + "%.1f".format(Locale.GERMANY, it) } ?: "IMDb"
-    val text = buildAnnotatedString {
-        append(facts(title))
-        if (url != null) { append("\n"); withStyle(SpanStyle(color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)) { append(score) } }
+    Column {
+        Text(facts(title), style = MaterialTheme.typography.bodySmall)
+        if (url != null) Box(Modifier.heightIn(min = 48.dp).clickable(null, null, onClickLabel = "Bei IMDb öffnen", role = Role.Button) { onImdb(url) }, contentAlignment = Alignment.CenterStart) {
+            Text(score, color = Color(0xFFF5C518), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+        }
     }
-    // Der ganze Text reagiert, damit man das kleine Wort nicht genau treffen muss.
-    val tap = if (url == null) Modifier else Modifier.clickable(null, null, onClickLabel = "Bei IMDb öffnen", role = Role.Button) { onImdb(url) }
-    Text(text, tap, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -136,7 +135,7 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TitleSheet(title: Title, remembered: Boolean, onRemember: () -> Unit, onTrailer: (Title) -> Unit, onImdb: (String) -> Unit, onOpen: (Service, String) -> Unit, lists: FilmLists? = null, onClose: () -> Unit) {
-    Sheet(onClose) {
+    Sheet(onClose, color = posterTone(title.poster)?.page) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             TitleRow(title, remembered, false, onRemember, onTrailer = onTrailer, onImdb = onImdb, onOpen = onOpen)
             lists?.let { ListChoice(it, title) }

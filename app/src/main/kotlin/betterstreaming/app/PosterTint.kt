@@ -34,6 +34,8 @@ internal data class PosterTone(val row: Color, val page: Color)
 /** Der Farbton, den die Startseite gerade trägt; null ist der normale Grund. */
 internal object PageTone {
     var color by mutableStateOf<Color?>(null)
+    /** Zuletzt gezeigte Startfarbe, damit die Seite sie beim Zurückkommen gleich wieder trägt. */
+    var last: Color? = null
 }
 
 private val tones = HashMap<String, PosterTone>()
@@ -94,7 +96,7 @@ internal fun <T> CoverStrip(items: List<T>, key: (T) -> Any, image: (T) -> Strin
     var swiped by remember { mutableStateOf(false) }
     if (state.isScrollInProgress) SideEffect { swiped = true }
     // Bei zwei Leisten gilt die zuletzt gewischte, am Anfang die erste mit Farbe.
-    LaunchedEffect(tone, swiped) { if (tone != null && (swiped || PageTone.color == null)) PageTone.color = tone.page }
+    LaunchedEffect(tone, swiped) { if (tone != null && (swiped || PageTone.color == null)) { PageTone.color = tone.page; PageTone.last = tone.page } }
     val resolver = LocalContext.current.contentResolver
     val still = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     LazyRow(Modifier.bleed(16.dp), state, PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = rememberSnapFlingBehavior(state)) {

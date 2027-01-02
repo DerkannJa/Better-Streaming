@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.LocalContext
@@ -80,5 +81,5 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
             }
         }
     }
-    if (inner || plain) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f), LocalContentColor.current) { body() }
+    if (inner || plain) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, Color.Black.copy(alpha = 0.24f), LocalContentColor.current) { body() }
 }
