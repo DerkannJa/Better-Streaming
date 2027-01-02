@@ -56,7 +56,7 @@ internal fun CrunchyStatus(ui: CrunchyUi, sync: CrunchySync, onLogin: () -> Unit
         TextButton(sync::start, enabled = !ui.busy) { Text("Abgleichen") }
     }
     val step = ui.step
-    if (ui.busy && step != null) LinearProgressIndicator({ step.first.toFloat() / step.second }, Modifier.fillMaxWidth()) else if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (ui.busy && step != null) LinearProgressIndicator({ step.first.toFloat() / step.second }, Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {}) else if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     ui.problem?.let {
         Text(it, color = MaterialTheme.colorScheme.error)
         if (ui.signIn) TextButton(onLogin, contentPadding = PaddingValues(0.dp)) { Text("Neu bei Crunchyroll anmelden") }

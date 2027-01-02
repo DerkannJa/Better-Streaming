@@ -316,7 +316,7 @@ internal const val CAST_IN_PAGE = """
     const s = window.bsCast || {};
     const ink = next ? getComputedStyle(next).color : 'white';
     const light = Number((ink.match(/\d+/g) || [255])[0]) > 127;
-    const color = s.on && light ? '#ffd166' : ink;
+    const color = s.on && light ? '#f2b59b' : ink;
     if (button.dataset.ink !== color) { button.dataset.ink = color; button.style.color = color; }
     const shape = s.on ? CHOSEN : FREE;
     if (path.getAttribute('d') !== shape) path.setAttribute('d', shape);

@@ -234,7 +234,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     var tubeHeight by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val floor = sheets.top?.let { it - with(density) { (area.calculateTopPadding() + 8.dp).toPx() } }
-    CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }, Modifier.pageGround(page == Page.TITLES && !settings)) { Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }, Modifier.pageGround(page == Page.TITLES)) { Box(Modifier.fillMaxSize()) {
     Scaffold(
         // Der Grund wird darunter gemalt, damit er die Farbe des Covers annehmen kann.
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
@@ -373,7 +373,7 @@ private class Pull(context: Context) : SwipeRefreshLayout(context) {
     var allowed = true
 
     init {
-        setColorSchemeColors(0xFFFFD166.toInt())
+        setColorSchemeColors(0xFFF2B59B.toInt())
         setProgressBackgroundColorSchemeColor(0xFF2B2634.toInt())
     }
 

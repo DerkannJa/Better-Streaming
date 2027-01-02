@@ -86,13 +86,13 @@ private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = 
 @Composable
 internal fun LinkButton(label: String, onClick: () -> Unit) = TextButton(onClick, Modifier.offset(x = (-12).dp), shape = MaterialTheme.shapes.small, contentPadding = PaddingValues(12.dp, 8.dp)) { Text(label) }
 
-/** Auswahlchip in Gelb mit Haken, damit die gewählte Option auch auf der Karte deutlich ist. */
+/** Auswahlchip, gewählt hell mit Haken, damit die gewählte Option auch auf der Karte deutlich ist. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Pick(on: Boolean, label: String, onClick: () -> Unit) = FilterChip(
     on, onClick, { Text(label) },
     leadingIcon = if (on) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
-    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary, selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary),
+    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.onSurface, selectedLabelColor = MaterialTheme.colorScheme.background, selectedLeadingIconColor = MaterialTheme.colorScheme.background),
 )
 
 @OptIn(ExperimentalLayoutApi::class)

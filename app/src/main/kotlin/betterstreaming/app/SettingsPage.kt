@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -20,7 +21,7 @@ import betterstreaming.core.Service
 
 /** Alles, was man einmal einrichtet und danach selten braucht. */
 @Composable
-internal fun SettingsPage(app: StreamingApp, modifier: Modifier, onDevices: () -> Unit, onClose: () -> Unit) = Surface(modifier) {
+internal fun SettingsPage(app: StreamingApp, modifier: Modifier, onDevices: () -> Unit, onClose: () -> Unit) = Surface(modifier.pageGround(true), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
     BackHandler(onBack = onClose)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -37,9 +38,9 @@ internal fun SettingsPage(app: StreamingApp, modifier: Modifier, onDevices: () -
 }
 
 @Composable
-private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) = Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow) {
+private fun Group(label: String, content: @Composable ColumnScope.() -> Unit) = Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, Color.Black.copy(alpha = 0.24f), LocalContentColor.current) {
     Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
-        Text(label, Modifier.semantics { heading() }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+        Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         content()
     }
 }
@@ -68,7 +69,7 @@ private fun ServiceRows(services: MyServices) {
     Service.entries.forEach { s ->
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = s !in hidden, role = Role.Switch, onValueChange = { services.toggle(s) }), verticalAlignment = Alignment.CenterVertically) {
             Text(s.label, Modifier.weight(1f))
-            Switch(checked = s !in hidden, onCheckedChange = null)
+            Switch(checked = s !in hidden, onCheckedChange = null, colors = switchColors())
         }
     }
 }

@@ -5,5 +5,5 @@
         <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#FFE8EAED" android:textSize="16sp" />
         <TextView android:id="@+id/tv" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#FFB4BAC2" android:textSize="14sp" />
     </LinearLayout>
-    <ImageButton android:id="@+id/button" android:layout_width="56dp" android:layout_height="56dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="@string/widget_button" android:scaleType="fitCenter" android:padding="10dp" android:src="@drawable/ic_play" android:tint="#FFFFD166" />
+    <ImageButton android:id="@+id/button" android:layout_width="56dp" android:layout_height="56dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="@string/widget_button" android:scaleType="fitCenter" android:padding="10dp" android:src="@drawable/ic_play" android:tint="#FFF2B59B" />
 </LinearLayout>

@@ -102,7 +102,7 @@ internal fun FilmListSection(lists: FilmLists) {
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { lists.open(list) }.heightIn(min = 56.dp).padding(vertical = 8.dp), Arrangement.spacedBy(4.dp)) {
                     Text(list.name, style = MaterialTheme.typography.titleSmall)
                     Text("$done von ${list.titles.size} gesehen", style = MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator({ if (list.titles.isEmpty()) 0f else done / list.titles.size.toFloat() }, Modifier.fillMaxWidth())
+                    LinearProgressIndicator({ if (list.titles.isEmpty()) 0f else done / list.titles.size.toFloat() }, Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {})
                 }
             }
         }
@@ -169,7 +169,7 @@ internal fun FilmListPage(lists: FilmLists, ui: FilmListsUi, modifier: Modifier,
                 }
                 val done = list.titles.count(seen::has)
                 Text("$done von ${list.titles.size} gesehen", style = MaterialTheme.typography.bodyMedium)
-                LinearProgressIndicator({ if (list.titles.isEmpty()) 0f else done / list.titles.size.toFloat() }, Modifier.fillMaxWidth())
+                LinearProgressIndicator({ if (list.titles.isEmpty()) 0f else done / list.titles.size.toFloat() }, Modifier.fillMaxWidth(), gapSize = 0.dp, drawStopIndicator = {})
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Show.entries.forEach { s -> Pick(s == show, s.label) { show = s } } }
                 if (rows.isEmpty()) Text(if (show == Show.OPEN) "Alles gesehen" else "Nichts dabei")
             }

@@ -39,10 +39,10 @@ import betterstreaming.core.YouTubeLink
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
-// Kinosaal am Abend: dunkles Pflaumen-Schwarz (Saal), warmes Weiß (Leinwand), Gelb nur für Aktionen (Lampe),
+// Kinosaal am Abend: dunkles Pflaumen-Schwarz (Saal), warmes Weiß (Leinwand), Apricot nur für Aktionen (Lampe),
 // Türkis nur für „läuft bei deinen Diensten“. Gewähltes und Rahmen hellen den Grund auf, damit sie zu jeder Coverfarbe passen.
 private val colors = darkColorScheme(
-    primary = Color(0xFFFFC857), onPrimary = Color(0xFF2A1F00),
+    primary = Color(0xFFF2B59B), onPrimary = Color(0xFF3B1A0B),
     secondary = Color(0xFFF1EADB), secondaryContainer = Color(0x29F1EADB), onSecondaryContainer = Color(0xFFF1EADB),
     tertiary = Color(0xFF5FD3B0), onTertiary = Color(0xFF00382B),
     background = Color(0xFF16131C), onBackground = Color(0xFFF1EADB),
@@ -78,6 +78,16 @@ private val shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = Round
 
 @Composable
 fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
+
+// Gewähltes ist hell wie die Schrift, damit Farbe den Covern und den Aktionen bleibt.
+@Composable
+internal fun switchColors() = MaterialTheme.colorScheme.run { SwitchDefaults.colors(checkedTrackColor = onSurface, checkedThumbColor = background, checkedBorderColor = onSurface, uncheckedTrackColor = Color.Transparent) }
+
+@Composable
+private fun checkColors() = MaterialTheme.colorScheme.run { CheckboxDefaults.colors(checkedColor = onSurface, checkmarkColor = background) }
+
+@Composable
+private fun radioColors() = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.onSurface)
 
 /** Gleicht den Innenabstand einer Listenzeile aus, damit sie links und rechts mit dem Rest des Menüs abschließt. */
 private fun Modifier.flush() = layout { item, limits ->
@@ -124,7 +134,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
                     IconButton({ renaming = tv }) { Icon(Icons.Default.Edit, "${tv.title} umbenennen oder ausblenden") }
                 }
             },
-            leadingContent = { if (multi) Checkbox(on, null) else RadioButton(on, null) },
+            leadingContent = { if (multi) Checkbox(on, null, colors = checkColors()) else RadioButton(on, null, colors = radioColors()) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.flush().then(row),
         )
@@ -148,7 +158,7 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
                     Text("Multishare")
                     Text("Dasselbe auf mehreren Geräten zeigen, auch am Handy", style = MaterialTheme.typography.bodySmall)
                 }
-                Switch(multi, onCheckedChange = null)
+                Switch(multi, onCheckedChange = null, colors = switchColors())
             }
             if (ui.searching && ui.active.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
             if (!ui.searching && ui.tvs.isNotEmpty() && ui.active.isEmpty()) Text("Gerade ist kein Fernseher an.", Modifier.padding(vertical = 12.dp))
@@ -156,14 +166,14 @@ fun TvPicker(ui: RemoteUi, remote: TvRemote, onSettings: () -> Unit = {}, onClos
             if (!multi) ListItem(
                 headlineContent = { Text("Dieses Handy") },
                 supportingContent = { Text("Spielt hier ab, ohne Fernseher") },
-                leadingContent = { RadioButton(ui.phone, null) },
+                leadingContent = { RadioButton(ui.phone, null, colors = radioColors()) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.flush().selectable(ui.phone, role = Role.RadioButton) { remote.selectPhone(); onClose() },
             )
             if (multi) ListItem(
                 headlineContent = { Text("Dieses Handy") },
                 supportingContent = { Text(if (ui.selected.isEmpty()) "Erst einen Fernseher ankreuzen" else "Läuft mit dem Fernseher mit") },
-                leadingContent = { Checkbox(ui.withPhone, null, enabled = ui.selected.isNotEmpty()) },
+                leadingContent = { Checkbox(ui.withPhone, null, enabled = ui.selected.isNotEmpty(), colors = checkColors()) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.flush().toggleable(ui.withPhone, enabled = ui.selected.isNotEmpty(), role = Role.Checkbox, onValueChange = remote::usePhone),
             )
@@ -364,7 +374,8 @@ fun Player(ui: RemoteUi, remote: TvRemote) {
     }
 }
 
-/** Zeitstrahl zum Ziehen; beim Ziehen steht die gewählte Stelle darüber. */
+/** Zeitstrahl zum Ziehen; beim Ziehen steht die gewählte Stelle darüber. Ohne den Punkt, den Material ans Ende setzt. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Timeline(position: Double, duration: Double, modifier: Modifier = Modifier, onSeek: (Double) -> Unit) = Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -375,6 +386,7 @@ internal fun Timeline(position: Double, duration: Double, modifier: Modifier = M
         onValueChangeFinished = { drag?.let { onSeek(it.toDouble()) }; drag = null },
         valueRange = 0f..duration.toFloat(),
         modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "Stelle im Video" },
+        track = { SliderDefaults.Track(it, drawStopIndicator = null) },
     )
 }
 

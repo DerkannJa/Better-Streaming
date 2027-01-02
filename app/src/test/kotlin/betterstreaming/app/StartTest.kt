@@ -469,8 +469,8 @@ class StartTest {
         for (hue in 0 until 360 step 15) for (strength in listOf(0f, 0.3f, 1f)) for (value in listOf(0.1f, 1f)) {
             val cover = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), strength, value))) }
             val tone = toneOf(cover)
-            for (text in listOf(0xFFF1EADB, 0xFF5FD3B0, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.row) >= 4.5)
-            for (text in listOf(0xFFF1EADB, 0xFFBDB6AA, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.page) >= 4.5)
+            for (text in listOf(0xFFF1EADB, 0xFF5FD3B0, 0xFFF2B59B)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.row) >= 4.5)
+            for (text in listOf(0xFFF1EADB, 0xFFBDB6AA, 0xFFF2B59B)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.page) >= 4.5)
         }
     }
 
