@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import betterstreaming.core.*
+import androidx.compose.ui.draw.clip
 import coil3.compose.AsyncImage
 import java.text.NumberFormat
 import java.util.Locale
@@ -59,13 +60,13 @@ internal fun Facts(title: Title, onImdb: (String) -> Unit) {
 
 @Composable
 internal fun Shelf(key: String, label: String, titles: List<Title>?, onRetry: (() -> Unit)? = null, onPick: (Title) -> Unit) {
-    Fold(key, label, fixed = true) {
+    Fold(key, label, fixed = true, plain = true) {
         // Steht von Anfang an da, damit beim Laden nichts verrutscht.
         if (titles.isNullOrEmpty()) {
             Text(if (titles == null) "Wird geladen" else "Gerade nicht erreichbar")
             if (titles != null && onRetry != null) LinkButton("Noch einmal", onRetry)
         }
-        else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
+        else LazyRow(Modifier.bleed(16.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(titles, { it.id }) { Poster(it, Modifier.width(104.dp), onPick) } }
     }
 }
 
@@ -73,7 +74,7 @@ internal fun Shelf(key: String, label: String, titles: List<Title>?, onRetry: ((
 private fun Poster(title: Title, modifier: Modifier, onPick: (Title) -> Unit) = Quick(title, modifier, { onPick(title) }) {
     Column(Modifier.fillMaxWidth()) {
         Box {
-            AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3))
+            AsyncImage(title.poster, null, Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(MaterialTheme.shapes.small))
             if (isSeen(title)) SeenBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
         }
         Text(title.name, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -120,7 +121,7 @@ internal fun Suggest(find: (Mood, Length) -> List<Title> = TitleSearch()::sugges
             status = if (three.isEmpty()) "Dazu gibt es bei deinen Diensten nichts" else null
         }
     }
-    Fold("vorschlag", "Was schauen wir?", fixed = true) {
+    Fold("vorschlag", "Was schauen wir?", fixed = true, plain = true) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Length.entries.forEach { e -> Pick(e == length, e.label) { length = e } } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Mood.entries.forEach { m -> Pick(m == mood, m.label) { mood = m } } }
         Button(::pick, Modifier.fillMaxWidth().height(56.dp), enabled = status != "Sucht") { Text(if (three.isEmpty()) "Drei Vorschläge" else "Drei andere") }

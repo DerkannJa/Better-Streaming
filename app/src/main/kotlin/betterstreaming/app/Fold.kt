@@ -80,5 +80,5 @@ internal fun Fold(key: String, label: String, note: String? = null, inner: Boole
             }
         }
     }
-    if (inner || plain) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainerLow) { body() }
+    if (inner || plain) body() else Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f), LocalContentColor.current) { body() }
 }

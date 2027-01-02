@@ -234,10 +234,10 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
     var tubeHeight by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val floor = sheets.top?.let { it - with(density) { (area.calculateTopPadding() + 8.dp).toPx() } }
-    CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }) { Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalSheets provides sheets) { SideNav(wide && !fullscreen, page, { tap(it) }, Modifier.pageGround(page == Page.TITLES && !settings)) { Box(Modifier.fillMaxSize()) {
     Scaffold(
         // Der Grund wird darunter gemalt, damit er die Farbe des Covers annehmen kann.
-        Modifier.pageGround(page == Page.TITLES && !settings), containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
+        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (!fullscreen) Column {
@@ -246,7 +246,7 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
                 Player(ui, remote)
                 if (local == null) WebPlayer(webUi, app.webCast)
                 if (webUi.video == null) fireUi?.let { FirePlayer(it, app.fire::press, app.fire::toggle, app.fire::hold) { onKeys(true) } }
-                if (!wide) ShortNavigationBar {
+                if (!wide) ShortNavigationBar(containerColor = Color.Transparent) {
                     Page.entries.forEach { p ->
                         ShortNavigationBarItem(page == p, { tap(p) }, { Icon(p.icon, null) }, { NavLabel(p.label) }, iconPosition = if (stacked) NavigationItemIconPosition.Top else NavigationItemIconPosition.Start)
                     }
@@ -296,8 +296,8 @@ private fun Main(remote: TvRemote, page: Page, picking: Boolean, onPicking: (Boo
 
 /** Seitenleiste ab Tablet-Größe; auf dem Handy bleibt die Leiste unten. [content] behält seinen Platz, sonst lüden Seiten und Videos beim Wechsel neu. */
 @Composable
-private fun SideNav(on: Boolean, page: Page, onPick: (Page) -> Unit, content: @Composable () -> Unit) = Row(Modifier.fillMaxSize()) {
-    if (on) PermanentDrawerSheet(Modifier.width(232.dp), drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer) {
+private fun SideNav(on: Boolean, page: Page, onPick: (Page) -> Unit, modifier: Modifier, content: @Composable () -> Unit) = Row(modifier.fillMaxSize()) {
+    if (on) PermanentDrawerSheet(Modifier.width(232.dp), drawerContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)) {
         Spacer(Modifier.height(12.dp))
         Page.entries.forEach { p -> NavigationDrawerItem({ Text(p.label) }, page == p, { onPick(p) }, Modifier.padding(NavigationDrawerItemDefaults.ItemPadding), { Icon(p.icon, null) }) }
     }

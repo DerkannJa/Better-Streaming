@@ -470,7 +470,7 @@ class StartTest {
             val cover = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), strength, value))) }
             val tone = toneOf(cover)
             for (text in listOf(0xFFF1EADB, 0xFF5FD3B0, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.row) >= 4.5)
-            for (text in listOf(0xFFF1EADB, 0xFFA89FB0, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.page) >= 4.5)
+            for (text in listOf(0xFFF1EADB, 0xFFBDB6AA, 0xFFFFC857)) assertTrue("$hue $strength $text", contrast(androidx.compose.ui.graphics.Color(text), tone.page) >= 4.5)
         }
     }
 

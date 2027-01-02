@@ -40,16 +40,16 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 // Kinosaal am Abend: dunkles Pflaumen-Schwarz (Saal), warmes Weiß (Leinwand), Gelb nur für Aktionen (Lampe),
-// Samtrot für Gewähltes (Vorhang), Türkis nur für „läuft bei deinen Diensten“.
+// Türkis nur für „läuft bei deinen Diensten“. Gewähltes und Rahmen hellen den Grund auf, damit sie zu jeder Coverfarbe passen.
 private val colors = darkColorScheme(
     primary = Color(0xFFFFC857), onPrimary = Color(0xFF2A1F00),
-    secondaryContainer = Color(0xFF7A2438), onSecondaryContainer = Color(0xFFF1EADB),
+    secondary = Color(0xFFF1EADB), secondaryContainer = Color(0x29F1EADB), onSecondaryContainer = Color(0xFFF1EADB),
     tertiary = Color(0xFF5FD3B0), onTertiary = Color(0xFF00382B),
     background = Color(0xFF16131C), onBackground = Color(0xFFF1EADB),
-    surface = Color(0xFF16131C), onSurface = Color(0xFFF1EADB), onSurfaceVariant = Color(0xFFA89FB0),
+    surface = Color(0xFF16131C), onSurface = Color(0xFFF1EADB), onSurfaceVariant = Color(0xFFBDB6AA),
     surfaceContainerLowest = Color(0xFF100E15), surfaceContainerLow = Color(0xFF211D29), surfaceContainer = Color(0xFF211D29),
     surfaceContainerHigh = Color(0xFF2B2634), surfaceContainerHighest = Color(0xFF352F40), surfaceVariant = Color(0xFF2B2634),
-    outlineVariant = Color(0xFF3F3949),
+    outline = Color(0x80F1EADB), outlineVariant = Color(0x38F1EADB),
 )
 
 /** Eine Familie: Fließtext normal, Titel schmal und kräftig wie ein Filmplakat. */

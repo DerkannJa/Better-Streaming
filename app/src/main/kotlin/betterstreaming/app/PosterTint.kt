@@ -88,7 +88,7 @@ internal fun Modifier.toned(tone: PosterTone?): Modifier {
 @Composable
 internal fun <T> CoverStrip(items: List<T>, key: (T) -> Any, image: (T) -> String?, card: @Composable (T, Dp, () -> Float) -> Unit) = BoxWithConstraints {
     val state = rememberLazyListState()
-    val width = (maxWidth * 0.86f).coerceAtMost(300.dp)
+    val width = (maxWidth * 0.86f).coerceAtMost(360.dp)
     val front by remember(state) { derivedStateOf { state.front() } }
     val tone = posterTone(items.getOrNull(front)?.let(image))
     var swiped by remember { mutableStateOf(false) }
@@ -103,7 +103,7 @@ internal fun <T> CoverStrip(items: List<T>, key: (T) -> Any, image: (T) -> Strin
 }
 
 /** Reicht um [by] über beide Seitenränder, damit die Karten erst am Bildschirmrand verschwinden. */
-private fun Modifier.bleed(by: Dp) = layout { measurable, limits ->
+internal fun Modifier.bleed(by: Dp) = layout { measurable, limits ->
     val extra = by.roundToPx()
     val placed = measurable.measure(limits.copy(minWidth = limits.maxWidth + 2 * extra, maxWidth = limits.maxWidth + 2 * extra))
     layout(limits.maxWidth, placed.height) { placed.place(-extra, 0) }

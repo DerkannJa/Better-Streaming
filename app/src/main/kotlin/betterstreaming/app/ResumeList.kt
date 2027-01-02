@@ -40,6 +40,7 @@ import betterstreaming.core.Resume
 import betterstreaming.core.Service
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
 import coil3.compose.AsyncImage
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -298,7 +299,7 @@ private fun ResumeCard(item: Resume, width: Dp, shift: () -> Float, onPick: (Res
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clipToBounds(), contentAlignment = Alignment.BottomStart) {
         // Etwas größer als der Rahmen, damit beim Verschieben kein Rand frei wird.
         AsyncImage(item.image, null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.16f; scaleY = 1.16f; translationX = -shift() * size.width * 0.08f }, contentScale = ContentScale.Crop)
-        item.progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth().height(4.dp), drawStopIndicator = {}) }
+        item.progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth().height(4.dp), trackColor = Color.Black.copy(alpha = 0.5f), gapSize = 0.dp, drawStopIndicator = {}) }
     }
     Column(Modifier.padding(12.dp)) {
         Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)

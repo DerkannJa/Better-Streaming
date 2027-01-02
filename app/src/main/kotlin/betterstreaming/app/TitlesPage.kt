@@ -182,13 +182,12 @@ fun TitlesPage(remote: TvRemote, watchlist: Watchlist, modifier: Modifier = Modi
             } else when (tab) {
                 TitlesTab.START -> {
                     // Ohne Anmeldung kommen zuerst die Vorschläge; die Anmeldungen bleiben knapp darunter.
-                    item("ueberblick") { Overview(resume, anime, watchlist) }
                     if (resume != null && linked) item("weiter") { ResumeSection(resume) { remote.open(it.service, it.url, it.page) } }
                     item("vorschlag") { Suggest(find = { m, l -> TitleSearch { hiddenServices(store) }.suggestions(m, l) }) { details = it } }
                     if (resume != null && !linked) item("anmelden") { ResumeSection(resume, compact = true) {} }
                     item("neu") { Shelf("neu", "Neu bei deinen Diensten", memory.fresh[false].mine(hidden), onRetry = { memory.fresh -= false; reload++ }) { details = it } }
                     item("apps") {
-                        Fold("apps", "App am Fernseher öffnen", fixed = true) {
+                        Fold("apps", "App am Fernseher öffnen", fixed = true, plain = true) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Service.entries.filter { it !in hidden }.forEach { s -> FilledTonalButton({ remote.open(s, null) }) { Text(s.label) } } }
                         }
                     }
