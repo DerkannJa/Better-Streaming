@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -78,6 +79,13 @@ private val shapes = Shapes(extraSmall = RoundedCornerShape(4.dp), small = Round
 
 @Composable
 fun StreamingTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
+
+/** Schriftfarbe mit dem höheren Kontrast auf [background]: hell oder dunkel, nie eine Farbe, die dort verschwindet. */
+internal fun readableOn(background: Color): Color {
+    val light = Color(0xFFF1EADB); val dark = Color(0xFF16131C)
+    val ground = background.luminance() + 0.05f
+    return if ((light.luminance() + 0.05f) / ground >= ground / (dark.luminance() + 0.05f)) light else dark
+}
 
 // Gewähltes ist hell wie die Schrift, damit Farbe den Covern und den Aktionen bleibt.
 @Composable

@@ -231,9 +231,12 @@ internal fun TitleRow(title: Title, remembered: Boolean, arrived: Boolean, onRem
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(FOLD), label = "Pfeil")
     val tap = if (folds) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Zuklappen" else "Aufklappen") { open = !open }.semantics { stateDescription = if (open) "aufgeklappt" else "zugeklappt" } else Modifier
     // Graue Nebentexte wären auf der Coverfarbe zu schwach.
-    MaterialTheme(MaterialTheme.colorScheme.copy(onSurfaceVariant = MaterialTheme.colorScheme.onSurface)) {
+    // Die Schrift richtet sich nach dem Grund, auf dem sie steht.
+    val tone = posterTone(title.poster)
+    val ink = readableOn((if (folds) tone?.row else tone?.page) ?: MaterialTheme.colorScheme.surfaceContainer)
+    MaterialTheme(MaterialTheme.colorScheme.copy(onSurface = ink, onSurfaceVariant = ink)) {
         // Im Titelfenster trägt schon das ganze Fenster die Coverfarbe.
-        val box = if (folds) Modifier.clip(MaterialTheme.shapes.medium).toned(posterTone(title.poster)).then(tap).padding(12.dp) else Modifier
+        val box = if (folds) Modifier.clip(MaterialTheme.shapes.medium).toned(tone).then(tap).padding(12.dp) else Modifier
         Row(Modifier.fillMaxWidth().then(box)) {
             Quick(title, Modifier.size(height * 2 / 3, height), if (folds) ({ open = !open }) else null) { AsyncImage(title.poster, null, Modifier.fillMaxSize().clip(MaterialTheme.shapes.extraSmall)) }
             Spacer(Modifier.width(if (narrow) 12.dp else 16.dp))

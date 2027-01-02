@@ -57,7 +57,7 @@ internal val LocalSheets = staticCompositionLocalOf<Sheets?> { null }
 internal fun Sheet(onClose: () -> Unit, color: Color? = null, content: @Composable ColumnScope.() -> Unit) {
     // Standard ist die Seitenfarbe, sonst der dunkle Grund: kein Lila mehr.
     val base = color ?: PageTone.color ?: MaterialTheme.colorScheme.background
-    val sheets = LocalSheets.current ?: return ModalBottomSheet(onDismissRequest = onClose, containerColor = base, contentColor = MaterialTheme.colorScheme.onSurface, content = content)
+    val sheets = LocalSheets.current ?: return ModalBottomSheet(onDismissRequest = onClose, containerColor = base, contentColor = readableOn(base), content = content)
     val entry = remember { Sheets.Entry(content, onClose, base) }
     SideEffect { entry.content = content; entry.onClose = onClose; entry.color = base }
     DisposableEffect(sheets) { sheets.open += entry; onDispose { sheets.open -= entry; if (sheets.open.isEmpty()) sheets.top = null } }
@@ -107,7 +107,7 @@ private fun Shown(entry: Sheets.Entry, free: Dp, onTop: (Float) -> Unit) = BoxWi
             .draggable(rememberDraggableState(::pull), Orientation.Vertical, onDragStopped = { settle(it) })
             .clickable(remember { MutableInteractionSource() }, null) {}
             .semantics { paneTitle = "Menü" },
-        shape = if (wide) RoundedCornerShape(28.dp) else BottomSheetDefaults.ExpandedShape, color = entry.color, contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = if (wide) RoundedCornerShape(28.dp) else BottomSheetDefaults.ExpandedShape, color = entry.color, contentColor = readableOn(entry.color),
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
             Box(Modifier.align(Alignment.CenterHorizontally)) { BottomSheetDefaults.DragHandle() }
